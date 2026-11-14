@@ -300,12 +300,64 @@ kubectl -n aiops port-forward svc/ai-ops-agent 8080:80
 
 ### 4. 源码（本地开发）
 
+前后端分开跑，改前端代码即时热更新。
+
+**后端**（`http://127.0.0.1:8080`，mock 模式无需任何外部依赖）：
+
 ```bash
 python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r deploy/requirements.txt
-cp .env.example .env                              # 填 LLM_API_KEY
+cp .env.example .env                              # 填 LLM_API_KEY（不填退化为规则模式）
 python -m app.main
 ```
+
+也可以 `MOCK_MODE=true PORT=8080 python -m app.main`。仓库里有 Makefile（`make dev` / `make test`），
+但 Windows 默认没装 make，直接用上面的 python 命令即可。
+
+**前端**（另开一个终端，`http://localhost:5173`，`/api`、`/_mock` 自动代理到 8080）：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+> 用 `localhost` 而不是 `127.0.0.1` 打开 5173：Vite 默认只监听 IPv6 的 `::1`，
+> 在部分环境里 `127.0.0.1:5173` 会连不上而 `localhost:5173` 正常。
+
+**单端口模式**（前端构建产物由 FastAPI 直接托管，只暴露 8080）：
+
+```bash
+cd frontend && npm run build && cd ..
+python -m app.main
+```
+
+`frontend/dist/index.html` 存在时 `/` 返回控制台、`/assets` 由后端挂载；不存在时返回一个静态提示页。
+
+**改端口**：`PORT=8001 python -m app.main`，同时把 `frontend/vite.config.ts` 里 proxy 的
+`target` 改成同一个地址，否则前端 dev 页面的请求会打到空端口。
+
+**测试与自证**：
+
+```bash
+python -m pytest -q      # 单元 + 接口测试
+python tools/demo.py     # 端到端：注入故障 → 诊断 → 分级告警 → 入库
+```
+
+**处置与对话的默认开关**（保守起步，要真动手需显式打开）：
+
+```yaml
+# config/aiops.yaml
+remediation:
+  enabled: false      # 总开关
+  shadow_mode: true   # 影子模式：全链路照跑，只记录"本来会做什么"
+chat:
+  enabled: true       # 对话页；未配 LLM_API_KEY 时只有规则能覆盖的指令可用
+```
+
+三档语义：`enabled=false + shadow=false` 完全不介入；`enabled=false + shadow=true`（默认）
+判定并留痕但不执行；`enabled=true + shadow=false` 才真正执行。
+运行时可 `PUT /api/v1/remediation/switch` 切换（写库，不用重启）。
 
 ### 确认跑的是 AI 而不是规则
 
