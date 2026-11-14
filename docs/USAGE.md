@@ -716,6 +716,84 @@ clusters:
 
 检测规则本身在 `app/detection/rules.yaml`（阈值、环比、3σ、日志关键词/正则），可直接改文件后重启生效。
 
+### 4.15 自动化处置与分级路由
+
+这一块默认**完全关闭**，且即使打开也先跑影子模式。上线第一天不会自动重启你的生产 Pod。
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `REMEDIATION_ENABLED` | `false` | 总开关；关着时只做决策与记录，不执行 |
+| `REMEDIATION_SHADOW_MODE` | `true` | 影子模式：算得出"本来会执行什么"，但不真执行 |
+| `REMEDIATION_ACTIONS` | `actions.yaml` | 动作目录（哪些动作允许被触发） |
+| `REMEDIATION_HOSTS` | `hosts.yaml` | 传统服务器纳管清单（主机 Agent 通道） |
+| `REMEDIATION_MAX_BLAST_RADIUS` | `3` | 单次影响实例数上限，超过转审批 |
+| `REMEDIATION_MAX_CONCURRENT` | `2` | 并发处置上限 |
+| `REMEDIATION_COOLDOWN` | `600` | 同目标冷却期（秒），期内拒绝重复处置 |
+| `REMEDIATION_CONFIDENCE_THRESHOLD` | `0.75` | 低于此置信度只给建议 |
+| `REMEDIATION_APPROVAL_TTL` | `600` | 审批有效期（秒），过期自动驳回 |
+| `REMEDIATION_FREEZE_WINDOWS` | 空 | 变更冻结期，如 `sat,sun` 或 `01:00-06:00` |
+| `REMEDIATION_AGENT_URL` / `REMEDIATION_AGENT_TOKEN` | 空 | 主机 Agent 地址与 HMAC 密钥 |
+
+**风险定级**由动作本身决定，不由模型置信度决定：
+
+```
+base  = max(动作固有风险, 环境放大器, 影响半径放大器)
+level = base + (无 undo ? 1 : 0) - (staging/dev ? 1 : 0)
+```
+
+| 级别 | 含义 | 系统行为 |
+| --- | --- | --- |
+| L0 | 只读 | 直接执行，不留处置单 |
+| L1 | 低危可逆（重启单个 Pod / 单个 systemd 单元 / 日志轮转） | 六道闸门全过则自动执行 |
+| L2 | 中危（扩缩容 / 回滚版本 / 影响整服务） | 必须人工审批 |
+| L3 | 高危或不可逆（reboot / 删 namespace / 主从切换 / 批量脚本） | **永久拦截**，只生成操作单 |
+
+`config/actions.yaml` 的 `blocked` 清单支持通配符（如 `*.batch.*`），命中即拒绝，连审批入口都不给。
+
+**分级路由**在 `config/routing.yaml`：
+
+```yaml
+rules:
+  - severity: P0
+    channels: [im_group_at_all, phone, web_banner]   # 语义名，展开成真实渠道
+    ack_sla_minutes: 5
+    allow_auto_remediation: true
+  - severity: P2
+    channels: [web, daily_digest]
+    allow_auto_remediation: false                     # 低级别一律人工
+```
+
+- 渠道名是**语义名**，会展开成 `im_group_at_all → feishu/dingtalk`、`web_banner → web` 再与已配置渠道求交集；
+  交集为空时**回退全局 `ALERT_CHANNELS`**，不会因为写错一个名字就让 P0 静默丢通知。
+- `web` 是虚拟渠道，只表示「控制台里已展示」，不产生外发。
+
+**运行时熔断**：开关状态存库，改它不用改配置也不用重启。
+
+```bash
+curl -X PUT http://127.0.0.1:8080/api/v1/remediation/switch \
+  -H 'Content-Type: application/json' -d '{"enabled": true, "shadow": true}'
+```
+
+### 4.16 指标组 profile：云原生与**传统服务器**共用一套采集
+
+传统服务器没有 `pod` 标签，写死以 pod 为主键会让主机 target 全变成 `unknown`。
+`config/profiles/*.yaml` 把「查哪些指标、怎么过滤目标」做成 profile：
+
+```yaml
+profile: node
+target_keys: [instance, nodename]     # 传统服务器：按 instance / nodename 定位
+queries:
+  - metric: host_disk_used_ratio
+    query: '1 - node_filesystem_avail_bytes{instance="{instance}"} / node_filesystem_size_bytes{instance="{instance}"}'
+    unit: ""
+    threshold: {warning: 0.80, critical: 0.92}
+    action_hint: host.disk.cleanup
+```
+
+- `target_keys` 决定用哪个标签做 target，云原生用 pod、主机用 instance/nodename。
+- `action_hint` 把指标和动作目录连起来，告警一落地就知道有哪些候选动作。
+- 查询模板只做**白名单字符替换**，参数里的引号/花括号会被过滤——**不允许模型自由拼 PromQL**。
+
 ---
 
 ## 5. 基本用法
@@ -725,6 +803,7 @@ clusters:
 | 页面 | 能看到什么 |
 | --- | --- |
 | 总览 | 告警/诊断统计、集群与数据源健康度、运行模式（Mock 会明确标注）、mock 注入的故障 |
+| 对话式运维 | 用自然语言看态势、问根因、出建议、审批与执行；右侧流式输出，卡片带 diff 与影响面 |
 | 告警 | 按级别（P0/P1/P2）与状态过滤；点开看详情与 Markdown 报告；确认 / 关闭 / 复发重开 |
 | 诊断 | 诊断列表与完整报告（Markdown 预览可切源码），含各 Agent 依据与 RAG 命中经验 |
 | 知识库 | 经验草稿 / 已确认 / 已回滚，支持语义检索与回滚 |
@@ -784,6 +863,50 @@ ops-cli audit --limit 50 --egress
 
 > 告警「重发」（`POST /alerts/{id}/renotify`）目前只有 API，CLI 未提供对应子命令。
 
+### 5.4 对话式运维
+
+控制台左侧「对话式运维」就是入口，也可以直接用 API / `curl` 走 SSE。
+
+**能问什么**（规则优先，命中即执行，不经过模型）：
+
+| 你说 | 触发 |
+| --- | --- |
+| `看下最近的告警` / `/alerts` | 列告警 |
+| `现在什么态势` / `/overview` | 概览卡（含开关状态） |
+| `为什么 order-service 报 5xx` | 打开该告警的诊断报告与证据 |
+| `有什么处置建议` / `能修吗` | 走五道闸门，出动作卡或审批卡 |
+| `有哪些待审批` / `/pending` | 待审批列表（卡片自带参数哈希与有效期） |
+| `通过 rem-xxx` / `驳回 rem-xxx` / `执行 rem-xxx` | 审批与执行，全部落到处置服务 |
+| `看下 db-01 的磁盘` | 查指标（**只限指标组模板**，不接受自由 PromQL） |
+| `分级路由` / `处置开关` / `动作目录` | 看策略 |
+
+规则覆盖不到的开放问题才交给模型，且只带只读上下文；模型不可用时退回帮助文案，不会静默失败。
+
+**流式协议**（`POST /api/v1/chat/sessions/{id}/messages`，`text/event-stream`）：
+
+```
+event: message   ← 回显用户消息
+event: tool      ← 本次调用了哪个工具、是否只读
+event: token     ← 文本增量
+event: card      ← 结构化卡片（conclusion/evidence/action/approval/progress/manual/report/clarify/error）
+event: done      ← 完整消息（含全部卡片），前端以此为准覆盖草稿
+```
+
+```bash
+SID=$(curl -s -X POST http://127.0.0.1:8080/api/v1/chat/sessions \
+  -H 'Content-Type: application/json' -d '{"alert_id":"<告警ID>"}' | jq -r .id)
+
+curl -N -X POST "http://127.0.0.1:8080/api/v1/chat/sessions/$SID/messages" \
+  -H 'Content-Type: application/json' -d '{"text":"能修吗"}'
+```
+
+**边界**（这几条是硬约束，不是建议）：
+
+- 对话里没有「执行任意命令」的工具，13 个工具全部是白名单：查询类 9 个、写操作类 4 个。
+- 写工具与自动处置**共用同一条链路**：同一套护栏、同一套审批、同一份审计。
+- `viewer` 角色能问不能动；后端会拦，不是前端藏按钮。
+- 前端对 `通过/驳回/执行` 这类指令先弹二次确认，避免手滑批了一条生产变更。
+
 ---
 
 ## 6. 常见使用示例
@@ -833,7 +956,9 @@ curl -s http://127.0.0.1:8080/api/v1/clusters/sources   # 看数据源是否配�
 curl -s http://127.0.0.1:8080/api/v1/clusters/prod-cluster/health
 ```
 
-> 指标查询用 PromQL 聚合到 `namespace, pod` 维度，因此 Prometheus 中指标需带这两个标签；否则按目标名匹配会失败。
+> 查询语句来自 `config/profiles/*.yaml`：云原生默认按 `namespace` / `pod` 聚合。
+> 如果目标指标没有 `pod` 标签（例如传统服务器只有 `instance` / `nodename`），
+> 在该 profile 里把 `target_keys` 改成 `[instance, nodename]` 即可，见 §4.16。
 
 ### 6.3 接收 Alertmanager 告警
 
