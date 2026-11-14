@@ -97,9 +97,24 @@ async def require_admin(actor: str = Depends(require_auth)) -> str:
     return _require_min(Role.ADMIN, actor)
 
 
+async def current_role(
+    authorization: str | None = Header(default=None),
+    x_auth_token: str | None = Header(default=None, alias="X-Auth-Token"),
+) -> Role:
+    """返回调用方角色对象（对话与审批需要区分"能问"和"能批"）。"""
+    role = resolve_role(authorization, x_auth_token)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="鉴权失败：请提供 Authorization: Bearer <TOKEN> 或 X-Auth-Token",
+        )
+    return role
+
+
 __all__ = [
     "Role",
     "ROLE_RANK",
+    "current_role",
     "require_admin",
     "require_auth",
     "require_operator",

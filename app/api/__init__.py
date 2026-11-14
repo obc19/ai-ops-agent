@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.routes import (
     alerts,
     audit,
+    chat,
     cluster,
     clusters,
     diagnostics,
@@ -12,6 +13,7 @@ from app.api.routes import (
     ingest,
     knowledge,
     overview,
+    remediations,
     system,
     topology,
     workflows,
@@ -29,6 +31,8 @@ api_router.include_router(alerts.router)
 api_router.include_router(knowledge.router)
 api_router.include_router(audit.router)
 api_router.include_router(ingest.router)
+api_router.include_router(remediations.router)
+api_router.include_router(chat.router)
 api_router.include_router(system.router)
 
 __all__ = ["api_router"]
