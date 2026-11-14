@@ -1,0 +1,184 @@
+# =============================================================================
+# 动作目录（Action Catalog）
+# -----------------------------------------------------------------------------
+# 一条铁律：**只有这里登记过的动作才可能被执行**，没有任何"自由命令"入口。
+#
+# risk 的含义（固有风险，1..3）：
+#   1 = 单实例可逆操作（重启 Pod / 单个 systemd 单元 / 清日志）
+#   2 = 影响整个服务或需要改配置（滚动重启 / 扩缩容 / 回滚版本）
+#   3 = 不可逆或影响半径跨服务（删资源 / reboot / 主从切换 / 改数据）
+#
+# 最终风险级还要叠加「环境放大器」与「半径放大器」，见 app/remediation/catalog.py：
+#   base = max(risk, env_amp, radius_amp)
+#   level = base + (无 undo ? 1 : 0) - (staging/dev ? 1 : 0)
+#
+# undo 必须真实可执行；没有 undo 的动作一律进不了自动执行集合。
+# =============================================================================
+
+actions:
+  # ---------------- 云原生：K8s API ----------------
+  - id: k8s.pod.restart
+    name: 重启单个 Pod
+    description: 删除单个 Pod，由控制器重建；不改变副本数与镜像
+    channel: k8s
+    risk: 1
+    reversible: true
+    undo: k8s.pod.restart
+    radius: instance
+    timeout: 30
+    params:
+      namespace:
+        type: string
+        required: true
+        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+      pod:
+        type: string
+        required: true
+        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    verify:
+      window: 120
+      expect: ["pod.ready", "metric.cpu_usage_percent < threshold"]
+    triggers:
+      - rules: ["cpu_usage_percent", "memory_usage_percent"]
+      - rules: ["k8s-crashloop", "k8s-oomkilled", "k8s-*"]
+
+  - id: k8s.deploy.scale
+    name: 调整副本数
+    description: 扩容或缩容 Deployment，需要显式给出目标副本数
+    channel: k8s
+    risk: 2
+    reversible: true
+    undo: k8s.deploy.scale
+    radius: service
+    timeout: 60
+    requires_approval: true
+    params:
+      namespace: {type: string, required: true}
+      name: {type: string, required: true}
+      replicas: {type: int, required: true, min: 1, max: 20}
+    verify:
+      window: 300
+      expect: ["deploy.ready_replicas == desired"]
+    triggers:
+      - rules: ["http_latency_p99_ms"]
+      - rules: ["cpu_usage_percent"]
+        severity: ["P0"]
+
+  - id: k8s.deploy.rollback
+    name: 回滚上一版本
+    description: 把 Deployment 回滚到上一版本，适用于"刚发版就出事"
+    channel: k8s
+    risk: 2
+    reversible: true
+    undo: k8s.deploy.rollforward
+    radius: service
+    timeout: 120
+    requires_approval: true
+    params:
+      namespace: {type: string, required: true}
+      name: {type: string, required: true}
+      current_image: {type: string}
+      target_image: {type: string}
+    verify:
+      window: 300
+      expect: ["deploy.ready_replicas == desired", "metric.http_error_rate_percent < threshold"]
+    triggers:
+      - rules: ["http_error_rate_percent"]
+
+  # ---------------- 传统服务器：主机 Agent ----------------
+  - id: host.disk.cleanup
+    name: 日志轮转与过期日志清理
+    description: 只做轮转与按天清理，绝不删除业务数据目录
+    channel: agent
+    risk: 1
+    reversible: true
+    undo: host.disk.cleanup
+    radius: instance
+    timeout: 60
+    params:
+      instance:
+        type: string
+        required: true
+        pattern: "^[a-zA-Z0-9._-]+$"
+      path:
+        type: string
+        required: true
+        enum: ["/var/log", "/tmp", "/data/logs"]
+      older_than_days: {type: int, default: 7, min: 1, max: 30}
+    verify:
+      window: 480
+      expect: ["host_disk_used_ratio < 0.80", "node_filesystem_avail_bytes > 10%"]
+    triggers:
+      - rules: ["host_disk_used_ratio", "log-disk", "node_filesystem*"]
+
+  - id: host.unit.restart
+    name: 重启单个 systemd 单元
+    description: 只允许重启已登记的服务单元，不允许任意 shell
+    channel: agent
+    risk: 1
+    reversible: true
+    undo: host.unit.restart
+    radius: instance
+    timeout: 45
+    params:
+      instance:
+        type: string
+        required: true
+        pattern: "^[a-zA-Z0-9._-]+$"
+      unit:
+        type: string
+        required: true
+        pattern: "^[a-z0-9@._-]+\\.service$"
+    verify:
+      window: 180
+      expect: ["unit.active == running", "port.open"]
+    triggers:
+      - rules: ["host_load1", "host_cpu_used_ratio", "host_filefd_used_ratio"]
+
+  # ---------------- L3：登记但永不执行（只用于生成操作单）----------------
+  - id: host.reboot
+    name: 重启整机
+    description: 影响半径跨越所有服务，平台永不自动执行
+    channel: agent
+    risk: 3
+    reversible: false
+    radius: service
+    params:
+      instance: {type: string, required: true}
+
+  - id: k8s.namespace.delete
+    name: 删除命名空间
+    description: 不可逆，且影响该命名空间下全部资源
+    channel: k8s
+    risk: 3
+    reversible: false
+    radius: namespace
+    params:
+      namespace: {type: string, required: true}
+
+  - id: db.failover
+    name: 数据库主从切换
+    description: 涉及数据一致性与双向状态，回滚不等于恢复
+    channel: api
+    risk: 3
+    reversible: false
+    radius: service
+    params:
+      instance: {type: string, required: true}
+
+# -----------------------------------------------------------------------------
+# 永久拦截：只登记，不执行，也不进入审批；命中即生成「操作单」由人执行。
+# 支持通配符。
+# -----------------------------------------------------------------------------
+blocked:
+  - k8s.namespace.delete
+  - k8s.pvc.delete
+  - k8s.node.drain
+  - k8s.networkpolicy.update
+  - host.reboot
+  - host.fstab.update
+  - host.kernel_param.update
+  - host.firewall.update
+  - db.failover
+  - db.schema.migrate
+  - "*.batch.*"
