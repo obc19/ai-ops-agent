@@ -1,0 +1,39 @@
+# =============================================================================
+# 分级告警路由
+# -----------------------------------------------------------------------------
+# 解决的问题：旧实现是"一份全局渠道列表打所有级别"，P2 的抖动和 P0 的宕机
+# 走同样四个渠道，值班必然麻木。
+#
+# 这里的 channels 既可以写真实渠道（feishu/dingtalk/email/webhook/web/phone），
+# 也可以写业务语义名（im_group_at_oncall / im_group_at_all / web_banner），
+# 后者会展开成飞书+钉钉，再与「已配置的渠道」取交集；交集为空时**回退全局
+# alert_channels**，不会因为配置写错而没人被通知。
+#
+# allow_auto_remediation=false 表示该级别即使有可自动动作也只给建议。
+# =============================================================================
+
+routing:
+  P0:
+    channels: [im_group_at_all, phone, web_banner]
+    responders: [primary_oncall, backup_oncall, manager]
+    ack_sla_minutes: 5
+    repeat_minutes: 5
+    escalate_after_minutes: 15
+    allow_auto_remediation: true
+
+  P1:
+    channels: [im_group_at_oncall, web]
+    responders: [primary_oncall]
+    ack_sla_minutes: 15
+    repeat_minutes: 15
+    escalate_after_minutes: 30
+    allow_auto_remediation: true
+
+  P2:
+    channels: [web, daily_digest]
+    responders: [module_owner]
+    ack_sla_minutes: 240
+    repeat_minutes: 0
+    escalate_after_minutes: 0
+    # P2 只记录与建议：抖动不该触发自动重启
+    allow_auto_remediation: false

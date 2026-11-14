@@ -6,6 +6,8 @@ from app.alerting.channels.base import BaseChannel
 from app.alerting.channels.dingtalk import DingTalkChannel
 from app.alerting.channels.email import EmailChannel
 from app.alerting.channels.feishu import FeishuChannel
+from app.alerting.channels.phone import PhoneChannel
+from app.alerting.channels.web import WebChannel
 from app.alerting.channels.webhook import WebhookChannel
 
 CHANNEL_TYPES: dict[str, type[BaseChannel]] = {
@@ -13,6 +15,8 @@ CHANNEL_TYPES: dict[str, type[BaseChannel]] = {
     "dingtalk": DingTalkChannel,
     "email": EmailChannel,
     "webhook": WebhookChannel,
+    "web": WebChannel,
+    "phone": PhoneChannel,
 }
 
 
@@ -34,4 +38,6 @@ __all__ = [
     "DingTalkChannel",
     "EmailChannel",
     "WebhookChannel",
+    "WebChannel",
+    "PhoneChannel",
 ]

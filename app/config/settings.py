@@ -128,6 +128,32 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=30, ge=1)
     alert_group_window: int = Field(default=300, ge=0)
     alert_cooldown: int = Field(default=300, ge=0)
+    # 分级路由表（按 severity 选渠道、响应时限与升级链），留空则用全局 alert_channels
+    routing_config: str = ""
+
+    # ---- 自动化处置（默认关闭：先跑影子模式，核对准确率后再打开）----
+    remediation_enabled: bool = False          # 总开关（熔断），关闭后所有动作降级为仅建议
+    remediation_shadow_mode: bool = True       # 只记录"会做什么"，不真执行
+    remediation_actions: str = ""              # 动作目录，默认 actions.yaml
+    remediation_hosts: str = ""                # 传统服务器纳管清单，默认 hosts.yaml
+    remediation_max_blast_radius: int = Field(default=3, ge=1)
+    remediation_max_concurrent: int = Field(default=2, ge=1)
+    remediation_cooldown: int = Field(default=600, ge=0)
+    remediation_approval_ttl: int = Field(default=600, ge=0)
+    remediation_confidence_threshold: float = Field(default=0.75, ge=0.0, le=1.0)
+    # 冻结期，格式 "Sat 00:00-24:00, Sun 00:00-24:00"；命中则 L1 降级为审批
+    remediation_freeze_windows: str = ""
+    remediation_agent_url: str = ""            # 主机 Agent 网关地址（传统服务器执行通道）
+    remediation_agent_token: str = ""
+    remediation_verify_timeout: int = Field(default=240, ge=0)
+
+    # ---- 指标组（Prometheus profile 化：接传统服务器的前提）----
+    profiles_dir: str = ""                     # 默认 <config>/profiles
+
+    # ---- 对话式运维 ----
+    chat_enabled: bool = True
+    chat_max_tool_rounds: int = Field(default=6, ge=1, le=12)
+    chat_history_limit: int = Field(default=20, ge=1)
 
     # ---- 鉴权（静态 Token + 三角色；三者都不配则本地体验模式全放行）----
     auth_token: str = ""          # admin
@@ -141,6 +167,9 @@ class Settings(BaseSettings):
     dingtalk_webhook: str = ""
     dingtalk_secret: str = ""    # 钉钉机器人「加签」密钥（可选）
     alert_webhook_url: str = ""
+    # P0 电话/短信通道：接自建语音网关或第三方 API（未配置则该渠道不参与路由）
+    phone_webhook: str = ""
+    phone_secret: str = ""
     smtp_host: str = ""
     smtp_port: int = 465
     smtp_user: str = ""
@@ -260,6 +289,38 @@ class Settings(BaseSettings):
     @property
     def workflow_path(self) -> Path:
         return self._resolve_rules(self.workflow_config, "workflows.yaml")
+
+    @property
+    def routing_path(self) -> Path:
+        return self._resolve_rules(self.routing_config, "routing.yaml")
+
+    @property
+    def actions_path(self) -> Path:
+        return self._resolve_rules(self.remediation_actions, "actions.yaml")
+
+    @property
+    def hosts_path(self) -> Path:
+        """传统服务器清单：显式配置 → 配置目录 hosts.yaml（不存在也算，由调用方判定）。"""
+        if self.remediation_hosts:
+            raw = Path(self.remediation_hosts).expanduser()
+            return raw if raw.is_absolute() else self.config_root / raw
+        return self.config_root / "hosts.yaml"
+
+    @property
+    def profiles_root(self) -> Path:
+        if self.profiles_dir:
+            raw = Path(self.profiles_dir).expanduser()
+            return raw if raw.is_absolute() else self.config_root / raw
+        return self.config_root / "profiles"
+
+    @property
+    def freeze_windows(self) -> list[str]:
+        return [w.strip() for w in self.remediation_freeze_windows.split(",") if w.strip()]
+
+    @property
+    def remediation_active(self) -> bool:
+        """是否真的允许动生产：总开关打开且不是影子模式。"""
+        return bool(self.remediation_enabled and not self.remediation_shadow_mode)
 
     @property
     def clusters_file(self) -> Path | None:

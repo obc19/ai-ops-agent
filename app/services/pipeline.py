@@ -26,6 +26,8 @@ class PipelineResult:
     alert_is_new: bool = True
     # 同源收敛信息：根因 + 被抑制的异常 + 判定理由
     correlation: dict = field(default_factory=dict)
+    # 处置摘要：影子模式下也会返回「本来会做什么」
+    remediation: dict = field(default_factory=dict)
 
     def to_public(self) -> dict:
         return {
@@ -33,6 +35,7 @@ class PipelineResult:
             "alert": self.alert.model_dump(mode="json"),
             "notifications": [n.model_dump(mode="json") for n in self.notifications],
             "alert_is_new": self.alert_is_new,
+            "remediation": self.remediation,
         }
 
 
@@ -59,12 +62,25 @@ class DiagnosisPipeline:
                 alert.transition(AlertStatus.NOTIFIED, actor="system", note=f"已通知：{channels}")
             self.db.save_alert(alert)
 
+        # 分级告警落库后进入处置决策：默认只记录（影子模式），开关打开才真执行。
+        # 任何处置异常都不得影响"告警已经发出"这一事实。
+        remediation: dict = {}
+        try:
+            from app.remediation import get_remediation_service
+
+            rem = await get_remediation_service().auto_handle(alert, report, anomaly)
+            if rem is not None:
+                remediation = rem.card() | {"decision": rem.decision_kind.value}
+        except Exception as exc:  # noqa: BLE001 - 处置失败不能阻断告警闭环
+            logger.exception("自动处置链路异常（已忽略）：%s", exc)
+
         return PipelineResult(
             report=report,
             alert=alert,
             notifications=notifications,
             alert_is_new=is_new,
             correlation=correlation.to_public() if correlation is not None else {},
+            remediation=remediation,
         )
 
     async def run_detection_once(self, notify: bool = True) -> list[PipelineResult]:

@@ -39,10 +39,22 @@ class StatusChange(BaseModel):
     at: datetime = Field(default_factory=utc_now)
 
 
-# 触发 → 通知 → 确认（处置中）→ 关闭；允许误报直接关闭、复发热重开、升级后重发
+# 触发 → 通知 →（自愈中）→ 确认（处置中）→ 关闭；允许误报直接关闭、复发热重开、升级后重发
 ALLOWED_TRANSITIONS: dict[AlertStatus, set[AlertStatus]] = {
-    AlertStatus.TRIGGERED: {AlertStatus.NOTIFIED, AlertStatus.CONFIRMED, AlertStatus.RESOLVED},
-    AlertStatus.NOTIFIED: {AlertStatus.CONFIRMED, AlertStatus.RESOLVED, AlertStatus.NOTIFIED},
+    AlertStatus.TRIGGERED: {
+        AlertStatus.NOTIFIED,
+        AlertStatus.AUTO_HEALING,
+        AlertStatus.CONFIRMED,
+        AlertStatus.RESOLVED,
+    },
+    AlertStatus.NOTIFIED: {
+        AlertStatus.AUTO_HEALING,
+        AlertStatus.CONFIRMED,
+        AlertStatus.RESOLVED,
+        AlertStatus.NOTIFIED,
+    },
+    # 自愈失败必须回到「已通知/处置中」，不能停在这里让人误以为仍在自动处理
+    AlertStatus.AUTO_HEALING: {AlertStatus.RESOLVED, AlertStatus.NOTIFIED, AlertStatus.CONFIRMED},
     AlertStatus.CONFIRMED: {AlertStatus.RESOLVED, AlertStatus.NOTIFIED},
     AlertStatus.RESOLVED: {AlertStatus.TRIGGERED},
 }
@@ -50,6 +62,7 @@ ALLOWED_TRANSITIONS: dict[AlertStatus, set[AlertStatus]] = {
 STATUS_LABELS: dict[AlertStatus, str] = {
     AlertStatus.TRIGGERED: "已触发",
     AlertStatus.NOTIFIED: "已通知",
+    AlertStatus.AUTO_HEALING: "自愈中",
     AlertStatus.CONFIRMED: "处置中",
     AlertStatus.RESOLVED: "已关闭",
 }
@@ -77,6 +90,7 @@ class Alert(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     last_seen_at: datetime = Field(default_factory=_now)
     confirmed_by: str = ""
+    resolved_by: str = ""
     resolved_at: datetime | None = None
     notified_at: datetime | None = None
     status_history: list[StatusChange] = Field(default_factory=list)
@@ -100,14 +114,18 @@ class Alert(BaseModel):
         self.status = target
         if target is AlertStatus.RESOLVED:
             self.resolved_at = utc_now()
+            self.resolved_by = self.resolved_by or actor
         elif target is AlertStatus.CONFIRMED:
             self.confirmed_by = self.confirmed_by or actor
             self.resolved_at = None
         elif target is AlertStatus.NOTIFIED:
             self.notified_at = utc_now()
+        elif target is AlertStatus.AUTO_HEALING:
+            self.resolved_at = None
         elif target is AlertStatus.TRIGGERED:
             self.resolved_at = None
             self.confirmed_by = ""
+            self.resolved_by = ""
         return self
 
     def markdown(self) -> str:

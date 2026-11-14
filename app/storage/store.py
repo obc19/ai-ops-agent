@@ -102,6 +102,56 @@ CREATE TABLE IF NOT EXISTS kv (
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS remediations (
+    id TEXT PRIMARY KEY,
+    alert_id TEXT NOT NULL DEFAULT '',
+    action_id TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL,
+    risk_level TEXT NOT NULL,
+    decision_kind TEXT NOT NULL,
+    requested_by TEXT NOT NULL DEFAULT '',
+    target_key TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rem_created ON remediations(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rem_state ON remediations(state);
+CREATE INDEX IF NOT EXISTS idx_rem_alert ON remediations(alert_id);
+CREATE INDEX IF NOT EXISTS idx_rem_key ON remediations(idempotency_key);
+
+CREATE TABLE IF NOT EXISTS approvals (
+    id TEXT PRIMARY KEY,
+    remediation_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    approver TEXT NOT NULL DEFAULT '',
+    decided_at TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_apv_rem ON approvals(remediation_id);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id TEXT PRIMARY KEY,
+    actor TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    alert_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_updated ON chat_sessions(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text',
+    created_at TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chatmsg_session ON chat_messages(session_id, created_at);
 """
 
 
@@ -397,6 +447,177 @@ class Store:
         with self.connect() as conn:
             row = conn.execute("SELECT v FROM kv WHERE k = ?", (key,)).fetchone()
         return json.loads(row["v"]) if row else default
+
+    # ---------- 处置单与审批 ----------
+    def save_remediation(self, rem: "Remediation") -> None:  # noqa: F821 - 延迟导入
+        target_key = str(rem.target.get("key") or rem.target.get("name") or rem.target.get("instance") or "")
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO remediations"
+                "(id, alert_id, action_id, state, risk_level, decision_kind, requested_by,"
+                " target_key, idempotency_key, created_at, updated_at, data)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    rem.id,
+                    rem.alert_id,
+                    rem.action_id,
+                    rem.state.value,
+                    rem.risk.level.value,
+                    rem.decision_kind.value,
+                    rem.requested_by,
+                    target_key,
+                    rem.idempotency_key,
+                    iso_utc(rem.created_at),
+                    iso_utc(rem.updated_at),
+                    self._dump(rem),
+                ),
+            )
+
+    def get_remediation(self, rem_id: str) -> "Remediation | None":  # noqa: F821
+        from app.models.remediation import Remediation
+
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT data FROM remediations WHERE id = ?", (rem_id,)
+            ).fetchone()
+        return Remediation.model_validate_json(row["data"]) if row else None
+
+    def list_remediations(
+        self, state: str | None = None, limit: int = 50, alert_id: str | None = None
+    ) -> "list[Remediation]":  # noqa: F821
+        from app.models.remediation import Remediation
+
+        where, params = [], []
+        if state:
+            where.append("state = ?")
+            params.append(state)
+        if alert_id:
+            where.append("alert_id = ?")
+            params.append(alert_id)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT data FROM remediations{clause} ORDER BY created_at DESC LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [Remediation.model_validate_json(r["data"]) for r in rows]
+
+    def find_remediation_by_key(self, key: str, since: datetime) -> "Remediation | None":  # noqa: F821
+        from app.models.remediation import Remediation
+
+        if not key:
+            return None
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT data FROM remediations WHERE idempotency_key = ? AND created_at >= ?"
+                " ORDER BY created_at DESC LIMIT 1",
+                (key, iso_utc(since)),
+            ).fetchone()
+        return Remediation.model_validate_json(row["data"]) if row else None
+
+    def count_recent_remediations(self, target_key: str, since: datetime) -> int:
+        if not target_key:
+            return 0
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) c FROM remediations WHERE target_key = ? AND created_at >= ?"
+                " AND state IN ('executing','verifying','approved','succeeded')",
+                (target_key, iso_utc(since)),
+            ).fetchone()
+        return int(row["c"])
+
+    def count_active_remediations(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) c FROM remediations WHERE state IN ('executing','verifying')"
+            ).fetchone()
+        return int(row["c"])
+
+    def save_approval(self, approval: "Approval") -> None:  # noqa: F821
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO approvals"
+                "(id, remediation_id, decision, approver, decided_at, data) VALUES(?,?,?,?,?,?)",
+                (
+                    approval.id,
+                    approval.remediation_id,
+                    approval.decision.value,
+                    approval.approver,
+                    iso_utc(approval.decided_at),
+                    self._dump(approval),
+                ),
+            )
+
+    def list_approvals(self, remediation_id: str) -> "list[Approval]":  # noqa: F821
+        from app.models.remediation import Approval
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT data FROM approvals WHERE remediation_id = ? ORDER BY decided_at",
+                (remediation_id,),
+            ).fetchall()
+        return [Approval.model_validate_json(r["data"]) for r in rows]
+
+    # ---------- 对话 ----------
+    def save_chat_session(self, session: "ChatSession") -> None:  # noqa: F821
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO chat_sessions"
+                "(id, actor, title, alert_id, created_at, updated_at, data) VALUES(?,?,?,?,?,?,?)",
+                (
+                    session.id,
+                    session.actor,
+                    session.title,
+                    session.alert_id,
+                    iso_utc(session.created_at),
+                    iso_utc(session.updated_at),
+                    self._dump(session),
+                ),
+            )
+
+    def get_chat_session(self, session_id: str) -> "ChatSession | None":  # noqa: F821
+        from app.chat.models import ChatSession
+
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT data FROM chat_sessions WHERE id = ?", (session_id,)
+            ).fetchone()
+        return ChatSession.model_validate_json(row["data"]) if row else None
+
+    def list_chat_sessions(self, limit: int = 30) -> "list[ChatSession]":  # noqa: F821
+        from app.chat.models import ChatSession
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT data FROM chat_sessions ORDER BY updated_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [ChatSession.model_validate_json(r["data"]) for r in rows]
+
+    def append_chat_message(self, message: "ChatMessage") -> None:  # noqa: F821
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO chat_messages"
+                "(id, session_id, role, kind, created_at, data) VALUES(?,?,?,?,?,?)",
+                (
+                    message.id,
+                    message.session_id,
+                    message.role,
+                    message.kind,
+                    iso_utc(message.created_at),
+                    self._dump(message),
+                ),
+            )
+
+    def list_chat_messages(self, session_id: str, limit: int = 100) -> "list[ChatMessage]":  # noqa: F821
+        from app.chat.models import ChatMessage
+
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT data FROM chat_messages WHERE session_id = ?"
+                " ORDER BY created_at LIMIT ?",
+                (session_id, limit),
+            ).fetchall()
+        return [ChatMessage.model_validate_json(r["data"]) for r in rows]
 
     # ---------- 保留策略 ----------
     def purge(self, retention_days: int) -> dict[str, int]:

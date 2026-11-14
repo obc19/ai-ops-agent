@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.collectors.base import BaseCollector
+from app.collectors.profiles import get_profiles
 from app.collectors.queries import METRIC_QUERIES
 from app.mock import world
 from app.models.enums import SourceType
@@ -52,6 +53,9 @@ class PrometheusCollector(BaseCollector):
 
     # ---------- real ----------
     async def _real(self, window) -> list[MetricEvent]:
+        profiles = get_profiles(self.settings)
+        if profiles:
+            return await self._real_profiles(window, profiles)
         events: list[MetricEvent] = []
         start = window.start.timestamp()
         end = window.end.timestamp()
@@ -91,6 +95,50 @@ class PrometheusCollector(BaseCollector):
                         )
                     )
         logger.info("Prometheus 返回 %d 条指标序列", len(events))
+        return events
+
+    async def _real_profiles(self, window, profiles) -> list[MetricEvent]:
+        """按 metric profile 采集：云原生与传统服务器共用同一套查询定义。"""
+        events: list[MetricEvent] = []
+        start = window.start.timestamp()
+        end = window.end.timestamp()
+        step = max(int((end - start) / 24), 15)
+
+        async with self._client(self.base_url) as client:
+            for profile in profiles:
+                for spec in profile.queries:
+                    resp = await client.get(
+                        "/api/v1/query_range",
+                        params={"query": spec.query, "start": start, "end": end, "step": step},
+                    )
+                    resp.raise_for_status()
+                    for result in resp.json().get("data", {}).get("result", []):
+                        labels = result.get("metric", {})
+                        samples = [
+                            MetricSample(
+                                timestamp=datetime.fromtimestamp(float(ts)),
+                                value=float(val),
+                            )
+                            for ts, val in result.get("values", [])
+                            if val not in ("NaN", "+Inf", "-Inf")
+                        ]
+                        if not samples:
+                            continue
+                        events.append(
+                            MetricEvent(
+                                cluster=labels.get("cluster") or self.cluster_name,
+                                namespace=labels.get("namespace") or self.namespace,
+                                target=profile.label_of(labels),
+                                metric=spec.metric,
+                                unit=spec.unit,
+                                labels=labels | {"profile": profile.profile},
+                                value=samples[-1].value,
+                                samples=samples,
+                            )
+                        )
+        logger.info(
+            "Prometheus 按 %d 个指标组返回 %d 条序列", len(profiles), len(events)
+        )
         return events
 
     async def _probe(self) -> DataSourceHealth:  # pragma: no cover

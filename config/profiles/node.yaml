@@ -1,0 +1,50 @@
+# =============================================================================
+# 指标组：Linux 主机（传统服务器）
+# -----------------------------------------------------------------------------
+# target_keys 决定用哪个标签做"对象名"：传统服务器没有 pod，必须用 instance。
+# 这是"能接传统服务器"与"只能接 K8s"的分水岭（DESIGN §9.3）。
+# =============================================================================
+profile: node
+selector: job="node"
+target_keys: [instance, nodename]
+
+queries:
+  - metric: host_cpu_used_ratio
+    description: CPU 使用率（1 - 空闲）
+    query: 1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))
+    unit: ""
+    threshold: {warning: 0.80, critical: 0.95}
+    action_hint: host.unit.restart
+
+  - metric: host_load1
+    description: 1 分钟负载
+    query: node_load1
+    unit: ""
+    threshold: {warning: 8.0, critical: 16.0}
+
+  - metric: host_memory_used_ratio
+    description: 内存使用率（不含 cache）
+    query: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes
+    unit: ""
+    threshold: {warning: 0.85, critical: 0.95}
+
+  - metric: host_disk_used_ratio
+    description: 磁盘使用率（排除临时文件系统）
+    query: 1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}
+    unit: ""
+    threshold: {warning: 0.80, critical: 0.90}
+    action_hint: host.disk.cleanup
+
+  - metric: host_filefd_used_ratio
+    description: 文件描述符使用率
+    query: node_filefd_allocated / node_filefd_maximum
+    unit: ""
+    threshold: {warning: 0.85, critical: 0.95}
+    action_hint: host.unit.restart
+
+  - metric: host_clock_offset_seconds
+    description: 时钟漂移（秒）
+    query: abs(node_timex_offset_seconds)
+    unit: s
+    # 时钟漂移会污染日志与 token 校验，属"必须人工判断"的类别
+    threshold: {warning: 0.5, critical: 5.0}

@@ -134,6 +134,40 @@ rules:
   desensitize: rules-desensitize.yaml
   clusters: ""               # 留空 = 自动用同目录 clusters.yaml（若存在）
 
+# ---- 分级路由（按 severity 选渠道、响应时限与升级链）----
+# 定义在 routing.yaml；不配则回退到下面的 alerting.alert_channels 全局渠道。
+routing:
+  config: routing.yaml
+
+# ---- 自动化处置（默认关闭：先跑影子模式，核对准确率后再打开）----
+# 三道闸门缺一不可：enabled=true 才允许执行；shadow_mode=true 只记录不执行；
+# 即便两者都放开，每个动作仍要过 13 条护栏与五道闸门。
+remediation:
+  enabled: false             # 总开关（熔断）
+  shadow_mode: true          # 只记录"本来会做什么"
+  actions: actions.yaml      # 动作目录（唯一可执行集合）
+  hosts: ""                  # 传统服务器清单，留空 = 同目录 hosts.yaml（不存在则不纳管）
+  max_blast_radius_instances: 3
+  max_concurrent: 2
+  per_target_cooldown: 600   # 同一对象冷却期内只允许一次处置
+  approval_ttl: 600          # 审批有效期（秒），过期自动驳回
+  confidence_threshold: 0.75 # 低于此置信度只给建议
+  freeze_windows: ""         # 例如 "Sat 00:00-24:00"，命中则 L1 降级为审批
+  agent_url: ""              # 主机 Agent 网关（传统服务器执行通道）
+  agent_token: ""            # Agent 签名密钥，建议用环境变量注入
+  verify_timeout: 240
+
+# ---- 指标组（Prometheus profile）：接传统服务器的前提 ----
+# 每个 YAML 描述一类负载：查什么指标、用哪个标签做对象名、阈值与动作提示。
+profiles:
+  dir: profiles
+
+# ---- 对话式运维 ----
+chat:
+  enabled: true
+  max_tool_rounds: 6
+  history_limit: 20
+
 # ---- Agent 超时预算（保证端到端 ≤60s）----
 agent:
   timeout: 12                # 单 Agent 上限（秒）

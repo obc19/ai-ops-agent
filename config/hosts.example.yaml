@@ -1,0 +1,37 @@
+# =============================================================================
+# 传统服务器纳管清单（复制为 hosts.yaml 生效）
+# -----------------------------------------------------------------------------
+# channel 决定用哪条执行通道：
+#   agent —— 主机 Agent（推荐，mTLS + 本地二次校验）
+#   ssh   —— 受限 SSH（兜底，只在 L2 审批后可用）
+# 凭据只写引用，不写明文：key_ref 指向 Vault/KMS。
+#
+# action_mode: suggest_only 表示"只给建议、不执行"——雪花机（手工维护、
+# 无 IaC、改坏了回不去）必须用这一档。
+# =============================================================================
+
+hosts:
+  - instance: db-prod-01
+    job: node
+    channel: agent
+    env: prod
+    team: dba
+    actions_allow: [host.disk.cleanup, host.unit.restart]
+
+  - instance: erp-app-02
+    job: node
+    channel: ssh
+    env: prod
+    team: erp
+    action_mode: suggest_only
+    ssh:
+      user: aiops-ro
+      key_ref: "vault://aiops/ssh/erp-app-02"
+      script_allow: ["/opt/aiops/bin/rotate-logs.sh"]
+
+  - instance: web-03
+    job: node
+    channel: agent
+    env: staging
+    team: web
+    actions_allow: [host.disk.cleanup]

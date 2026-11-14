@@ -1,0 +1,28 @@
+# =============================================================================
+# 指标组：MySQL（传统服务器上的中间件）
+# -----------------------------------------------------------------------------
+# 动作提示刻意保守：连接打满可以重置连接池（L1），但主从延迟只能人工切换（L3）。
+# =============================================================================
+profile: mysql
+selector: job="mysqld"
+target_keys: [instance]
+
+queries:
+  - metric: mysql_threads_connected_ratio
+    description: 连接数占 max_connections 比例
+    query: mysql_global_status_threads_connected / mysql_global_variables_max_connections
+    unit: ""
+    threshold: {warning: 0.75, critical: 0.90}
+
+  - metric: mysql_slave_lag_seconds
+    description: 主从延迟
+    query: mysql_slave_status_seconds_behind_master
+    unit: s
+    # 延迟不会被自动处置：切换主从属 L3，永久拦截
+    threshold: {warning: 10, critical: 60}
+
+  - metric: mysql_slow_queries_ratio
+    description: 慢查询比例（5 分钟内）
+    query: rate(mysql_global_status_slow_queries[5m])
+    unit: ""
+    threshold: {warning: 1.0, critical: 10.0}
