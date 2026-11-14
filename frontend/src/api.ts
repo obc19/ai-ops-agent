@@ -40,7 +40,88 @@ export const api = {
   host: () => request<any>('/api/v1/host'),
   cluster: () => request<any>('/api/v1/cluster'),
   topology: (refresh = false) =>
-    request<any>('/api/v1/topology' + (refresh ? '?refresh=true' : ''))
+    request<any>('/api/v1/topology' + (refresh ? '?refresh=true' : '')),
+
+  // ---- 处置与对话 ----
+  chatTools: () => request<any>('/api/v1/chat/tools'),
+  chatSessions: () => request<any>('/api/v1/chat/sessions'),
+  chatCreateSession: (alertId = '', title = '') =>
+    request<any>('/api/v1/chat/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ alert_id: alertId, title })
+    }),
+  chatMessages: (sessionId: string) =>
+    request<any>(`/api/v1/chat/sessions/${sessionId}/messages`),
+  remediations: (params: Record<string, any> = {}) =>
+    request<any>('/api/v1/remediation?' + new URLSearchParams(params as any).toString()),
+  remediation: (id: string) => request<any>(`/api/v1/remediation/${id}`),
+  remediationSheet: (id: string) => request<any>(`/api/v1/remediation/${id}/sheet`),
+  remediationActions: () => request<any>('/api/v1/remediation/actions'),
+  remediationRouting: () => request<any>('/api/v1/remediation/routing'),
+  remediationSwitch: () => request<any>('/api/v1/remediation/switch'),
+  remediationSetSwitch: (enabled: boolean | null, shadow: boolean | null) =>
+    request<any>('/api/v1/remediation/switch', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled, shadow })
+    })
+}
+
+export interface StreamHandlers {
+  onEvent: (event: string, data: any) => void
+}
+
+/**
+ * 对话消息走 POST + SSE，不能用 EventSource（它只支持 GET 且无法带 Authorization）。
+ * 这里手工拆 `event:`/`data:` 帧，跨 chunk 的半截帧留在 buffer 里等下一次。
+ */
+export async function chatStream(
+  sessionId: string,
+  text: string,
+  { onEvent }: StreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const token = getToken()
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  const resp = await fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ text }),
+    signal
+  })
+  if (resp.status === 401) throw new Error('鉴权失败：请在右上角填入 AUTH_TOKEN')
+  if (!resp.ok) throw new Error(`对话请求失败 HTTP ${resp.status}`)
+  if (!resp.body) throw new Error('当前浏览器不支持流式响应')
+
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let cut = buffer.indexOf('\n\n')
+    while (cut >= 0) {
+      const block = buffer.slice(0, cut)
+      buffer = buffer.slice(cut + 2)
+      let event = 'message'
+      const data: string[] = []
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event: ')) event = line.slice(7).trim()
+        else if (line.startsWith('data: ')) data.push(line.slice(6))
+      }
+      if (data.length) {
+        let payload: any = null
+        try {
+          payload = JSON.parse(data.join('\n'))
+        } catch {
+          payload = null
+        }
+        onEvent(event, payload)
+      }
+      cut = buffer.indexOf('\n\n')
+    }
+  }
 }
 
 export function fmtTime(value?: string): string {

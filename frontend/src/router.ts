@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import OverviewView from './views/OverviewView.vue'
+import ChatView from './views/ChatView.vue'
 import AlertsView from './views/AlertsView.vue'
 import DiagnosesView from './views/DiagnosesView.vue'
 import KnowledgeView from './views/KnowledgeView.vue'
@@ -10,6 +11,7 @@ export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', name: 'overview', component: OverviewView, meta: { title: '总览' } },
+    { path: '/chat', name: 'chat', component: ChatView, meta: { title: '对话式运维' } },
     { path: '/alerts', name: 'alerts', component: AlertsView, meta: { title: '告警' } },
     { path: '/diagnoses', name: 'diagnoses', component: DiagnosesView, meta: { title: '诊断' } },
     { path: '/knowledge', name: 'knowledge', component: KnowledgeView, meta: { title: '知识库' } },

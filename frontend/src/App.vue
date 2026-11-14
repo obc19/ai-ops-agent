@@ -48,8 +48,9 @@ onMounted(loadHealth)
   <div class="layout">
     <aside class="sidebar">
       <div class="brand">ai-ops-agent</div>
-      <div class="version">v{{ health?.version || '—' }} · 只读控制台</div>
+      <div class="version">v{{ health?.version || '—' }} · 对话式运维</div>
       <router-link to="/">总览</router-link>
+      <router-link to="/chat">对话式运维</router-link>
       <router-link to="/alerts">告警</router-link>
       <router-link to="/diagnoses">诊断</router-link>
       <router-link to="/knowledge">知识库</router-link>
@@ -114,7 +115,10 @@ LLM_MODEL=deepseek-chat</pre>
       </div>
 
       <div v-if="error" class="error">{{ error }}</div>
-      <router-view />
+      <!-- 内容区自己滚，让对话页能撑满剩余视口高度（输入框不用滚到屏幕外） -->
+      <div class="view-body">
+        <router-view />
+      </div>
     </main>
   </div>
 </template>
