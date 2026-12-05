@@ -1152,6 +1152,7 @@ targets:
 
 | 现象 | 原因与处理 |
 | --- | --- |
+| 容器启动即退出，日志 `sqlite3.OperationalError: unable to open database file` | `-v ./data:/data` 会用宿主机目录的属主覆盖镜像内的权限，容器内 `appuser`(1000) 写不进去。镜像自带的 entrypoint 在 root 启动时会自动修正属主；若仍失败（NFS、`docker run --user` 指定非 root、只读挂载绕过了修正），在宿主机执行 `chown -R 1000:1000 ./data` 后重启容器 |
 | 打开首页只看到「后端已启动，前端控制台尚未构建」 | 源码方式运行且没构建前端。执行 `cd frontend && npm install && npm run build` 后刷新 |
 | Windows 控制台日志中文乱码 | 控制台代码页为 936。启动前 `set PYTHONIOENCODING=utf-8`（PowerShell：`$env:PYTHONIOENCODING="utf-8"`） |
 | 端口被占用 | 换端口 `--server.port` 不适用本项目，直接 `PORT=8090 python -m app.main`；注意前端 dev 代理写死 8080，换端口需同步改 `frontend/vite.config.ts` |

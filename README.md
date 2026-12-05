@@ -327,6 +327,18 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 # 打开 http://127.0.0.1:8080
 ```
 
+> **启动即退出、日志里有 `unable to open database file`？**
+> `-v ./data:/data` 会用宿主机目录的属主覆盖镜像内的权限，容器里的 `appuser`(1000) 写不进去。
+> 镜像的 entrypoint 会在 root 启动时自动修正属主，正常情况下不用管；
+> 若你的环境用了 NFS、`--user` 指定非 root 或只读挂载，手工执行一次：
+>
+> ```bash
+> chown -R 1000:1000 deploy/data
+> docker compose --env-file ../.env up -d
+> ```
+>
+> 数据在 `deploy/data/aiops.db`，是 SQLite 单文件，备份直接拷这个文件即可。
+
 ### 2. 单容器
 
 ```bash
