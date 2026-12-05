@@ -192,6 +192,61 @@ export ENABLE_K8S_ADAPTER=true
 `metrics-server 可用（含 CPU/内存用量）` 或 `未安装（事件与状态不受影响）`，
 不会用 0 或者空图冒充「一切正常」。同一份数据也在 `GET /api/v1/cluster`。
 
+### 单台 Linux 主机（无 K8s、无 Prometheus、无 ELK）
+
+最裸的部署形态：一台普通业务服务器，没装任何监控组件。平台照样能告警、能处置。
+
+```bash
+# 1. 起平台（非集群模式：显式关掉 K8s 采集，不配 Prometheus）
+docker run -d --name aiops -p 8080:8080 \
+  -e MOCK_MODE=false \
+  -e ENABLE_K8S_ADAPTER=false \
+  -e SERVER_ENABLED=true \
+  -e SERVER_PROC_ROOT=/host/proc \
+  -e SERVER_DISK_PATHS=/host/root \
+  -e PROBE_ENABLED=true \
+  -v $(pwd)/data:/data \
+  -v $(pwd)/config:/etc/aiops:ro \
+  -v /proc:/host/proc:ro \
+  -v /:/host/root:ro \
+  ghcr.io/obc19/ai-ops-agent:latest
+
+# 2. 填拨测目标（唯一需要手改的文件）
+vi config/probes.yaml    # 填你的服务 URL，留空则跳过拨测
+docker restart aiops
+
+# 3. 装主机 Agent（可选，装完才能自动执行 host.* 动作）
+#    见 docs/HOST-AGENT.md
+```
+
+这个形态下的信号来源与能力边界：
+
+| 能做什么 | 靠什么 | 需要额外装什么 |
+| --- | --- | --- |
+| CPU / 内存 / 磁盘 / fd / 连接数 / 僵尸进程告警 | 只读 `/proc` | 无 |
+| 服务「打不开」告警（P0） | 平台自己发 HTTP 拨测 | 无 |
+| 服务「慢在哪一段」（DNS / 建连 / TLS / TTFB） | 拨测分段计时 | 无 |
+| 日志超时 / OOM / 5xx 类告警 | Elasticsearch | ELK / EFK |
+| 业务指标（QPS、P99、错误率） | Prometheus 兼容端点 | Prometheus |
+| 主机动作自动执行（清日志、重启服务） | 主机 Agent | 装 Agent |
+| K8s 相关一切 | K8s API | 不适用 |
+
+**失去 Prometheus 不等于失去告警能力**：阈值规则放在 `config/rules-detection.yaml`，
+其中 `host_*` 与 `probe_*` 两组共 20 余条规则不依赖任何外部系统，开箱即用。
+失去的是「业务视角的指标」（QPS / 延迟 / 错误率）与 JVM / 中间件指标——
+这些数据只有应用自己暴露，平台不会替你凭空造。
+
+实测（无 Prometheus、无 K8s、无 ELK、只开拨测）：
+
+```
+启用采集适配器：['probe@prod-cluster']
+检出：P0  bare-down  「probe_ok 为 0.0，拨测失败（服务不可用）」
+路由：feishu / dingtalk / web → 状态推进到 notified
+```
+
+> 数据源没配就是没配：`GET /api/v1/overview` 的 `sources` 里会明确写
+> `configured: false` 或 `reachable: false` 及原因（连接失败 / 未启用），不会用 0 冒充正常。
+
 ---
 
 ## 自动取证（工作流）
