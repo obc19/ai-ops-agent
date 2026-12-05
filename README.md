@@ -96,6 +96,10 @@ ai-ops-agent 把它自动化：**监测服务器状态 → 异常检测 → 多 
 - 执行全程留痕：前置校验 → dry-run 差异 → 执行 → 后置验证 → **验证不过必回滚**，回滚失败直接发 P0 自告警
 - L2 走四人眼审批（申请人 ≠ 审批人）+ 参数哈希冻结 + 审批 TTL，参数被改动即失效
 - 双执行通道：K8s API（RBAC verbs 白名单 + catalog 双签）/ 主机 Agent（mTLS + HMAC，只收动作 ID 与结构化参数）
+- 主机 Agent 可独立部署在传统服务器上（`agent/`，只依赖 fastapi/uvicorn/PyYAML）：
+  不拼 shell、不递归删除、不跟符号链接，本机策略与平台策略**双签**，见 `docs/HOST-AGENT.md`
+- `config/hosts.yaml` 真的影响决策：未登记主机只给建议，`suggest_only` 不执行，
+  `actions_allow` 之外直接拦，`channel: ssh` 降级为操作单；配 `agent_url` 可按机器下发
 - 运行时熔断开关存库，改开关不用改配置、不用重启
 
 **对话式运维（ChatOps）**
