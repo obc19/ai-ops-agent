@@ -1,0 +1,4 @@
+# 主机 Agent 运行时依赖（刻意最小化：不引入 httpx / pydantic-settings）
+fastapi>=0.110
+uvicorn>=0.27
+PyYAML>=6.0

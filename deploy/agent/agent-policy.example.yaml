@@ -1,0 +1,39 @@
+# =============================================================================
+# 主机 Agent 本地策略（双签里的"第二签"）
+# -----------------------------------------------------------------------------
+# 部署位置：/etc/aiops/agent-policy.yaml（由 AGENT_POLICY 指定）
+# 原则：**没登记就是不允许**。白名单为空 = 该动作在本机不可用，不做任何兜底。
+# =============================================================================
+
+# 本机标识：平台下发的 target.instance 必须等于 hostname 或 aliases 之一，
+# 否则拒绝执行（防止网关把 A 机的动作投到 B 机）
+hostname: db-prod-01
+aliases:
+  - db01
+  - db-prod-01.internal
+
+# 这台机器允许执行的动作，只能从下面两个里选
+allowed_actions:
+  - host.unit.restart
+  - host.disk.cleanup
+
+# 允许重启的 systemd 单元：**必须逐个登记**，不支持通配
+allowed_units:
+  - nginx.service
+  - app-api.service
+
+# 允许清理的目录：只认目录本身，不接受子目录，不递归
+allowed_paths:
+  - /var/log
+  - /tmp
+  - /data/logs
+
+# 单次清理熔断：超过任一条即拒绝，要求人工确认
+max_cleanup_files: 2000
+max_cleanup_bytes: 5368709120      # 5 GiB
+
+# 外部命令超时（秒）
+command_timeout: 60
+
+# 仅演练机可设 true：允许在非 Linux 上启动（生产保持 false）
+allow_non_linux: false

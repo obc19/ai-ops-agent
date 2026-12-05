@@ -1,0 +1,47 @@
+[Unit]
+Description=aiops host agent (whitelisted remediation executor)
+Documentation=https://github.com/obc19/ai-ops-agent/blob/main/docs/HOST-AGENT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 需要重启 systemd 单元，因此以 root 运行。
+# 风险边界：Agent 只接受白名单动作，不接受任意命令；缩小权限的话见文档
+# "以非 root 运行" 一节的 sudoers 精确授权方案。
+User=root
+Group=root
+WorkingDirectory=/opt/aiops-agent
+
+# 签名密钥与端口，权限 0600，属主 root
+EnvironmentFile=/etc/aiops/agent.env
+Environment=AGENT_POLICY=/etc/aiops/agent-policy.yaml
+Environment=AGENT_STATE=/var/lib/aiops-agent/state.db
+Environment=AGENT_HOST=0.0.0.0
+Environment=AGENT_PORT=9700
+
+# 生产环境建议启用 mTLS：把下面四个参数接到 ExecStart 末尾。
+# --ssl-keyfile /etc/aiops/tls/agent.key
+# --ssl-certfile /etc/aiops/tls/agent.crt
+# --ssl-ca-certs /etc/aiops/tls/ca.crt
+# --ssl-cert-reqs 2
+ExecStart=/opt/aiops-agent/.venv/bin/uvicorn agent.main:create_app_from_env \
+    --factory --host ${AGENT_HOST} --port ${AGENT_PORT} \
+    --no-server-header --timeout-keep-alive 5
+
+Restart=always
+RestartSec=3
+
+# 加固：只允许写状态目录与日志
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/aiops-agent
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
