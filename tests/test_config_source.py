@@ -45,7 +45,9 @@ def test_mounted_config_dir_takes_effect(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
 
-    s = Settings()
+    # 隔离仓库根目录的 .env：开发者本地若写了 PORT / LLM_MODEL，
+    # 会按「环境变量 > .env > YAML」的优先级盖掉这里挂载的配置，导致用例随环境漂移
+    s = Settings(_env_file=None)
     assert s.config_root == tmp_path
     assert s.port == 18080
     assert s.log_level == "DEBUG"
