@@ -54,6 +54,8 @@ services:
       SERVER_DISK_PATHS: "${SERVER_DISK_PATHS:-/host/root}"
       PROBE_ENABLED: "${PROBE_ENABLED:-true}"
     volumes:
+      # 数据目录：bind mount 会用宿主机目录属主覆盖镜像内的权限，
+      # 镜像 entrypoint 在 root 启动时会自动 chown 到 1000:1000，无需手工处理
       - ./data:/data
       # 全部配置来自仓库根目录的 config/，整目录只读挂载到约定路径
       # 改完配置重启容器即可生效（进程不监听文件变更）

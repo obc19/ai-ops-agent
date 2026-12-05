@@ -27,7 +27,7 @@ WORKDIR /app
 COPY deploy/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt \
     && rm -f requirements.txt \
-    && useradd --create-home --shell /usr/sbin/nologin appuser \
+    && useradd --create-home --shell /usr/sbin/nologin --uid 1000 --user-group appuser \
     && mkdir -p /data && chown -R appuser:appuser /data /app
 
 COPY app ./app
@@ -35,10 +35,21 @@ COPY app ./app
 COPY config ./config
 COPY --from=frontend-build /build/dist ./frontend/dist
 
-USER appuser
+# 安全模型（重要）：
+# 这里故意不写 USER appuser —— 否则 `-v ./data:/data` 用宿主机目录属主覆盖镜像权限后，
+# 容器内 appuser 无法写 /data，启动即崩（unable to open database file）。
+# 改由 entrypoint 在启动时修正 DATA_DIR 属主、随后降权到 appuser(1000) 执行；
+# 降权失败会直接退出，不会以 root 身份运行应用。
+# K8s 部署由 securityContext.runAsNonRoot + runAsUser:1000 强制非 root，入口脚本检测到非 root 时跳过特权操作。
+COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
+# sed 兜底：在 Windows 上构建时工作区可能是 CRLF，会让 shebang 变成 #!/bin/sh\r，
+# 容器报 "no such file or directory"（看起来像文件不存在，其实是解释器路径带 \r）
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod 0755 /usr/local/bin/entrypoint.sh
+
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status==200 else 1)"
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status==200 else 1)"
 
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["python", "-m", "app.main"]

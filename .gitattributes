@@ -1,0 +1,5 @@
+# 统一换行符：容器内执行的脚本必须是 LF，否则 shebang 会变成 `#!/bin/sh\r`
+# 报错形式极具误导性：/usr/local/bin/entrypoint.sh: no such file or directory
+*.sh text eol=lf
+*.service text eol=lf
+Dockerfile text eol=lf

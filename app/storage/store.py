@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -160,14 +161,25 @@ class Store:
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            reason = str(exc.strerror or exc).rstrip("。.")
+            raise RuntimeError(
+                f"无法创建数据目录 {self.db_path.parent}：{reason}。"
+                "请确认该路径可写；Docker 部署时多为挂载目录属主不对，"
+                "在宿主机执行 chown -R 1000:1000 <挂载目录> 后重启容器。"
+            ) from exc
         self._lock = threading.RLock()
         self.init_schema()
 
     # ---------- 基础设施 ----------
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            conn = sqlite3.connect(self.db_path, timeout=10)
+        except sqlite3.OperationalError as exc:
+            raise sqlite3.OperationalError(self._describe_open_error(str(exc))) from exc
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -177,6 +189,38 @@ class Store:
             raise
         finally:
             conn.close()
+
+    def _describe_open_error(self, raw: str) -> str:
+        """把 sqlite 的 'unable to open database file' 翻译成能直接照做的提示。
+
+        这句话本身不区分「目录不存在 / 不可写 / 磁盘满 / 只读文件系统」，
+        而容器部署里绝大多数情况是 bind mount 覆盖了镜像内的目录属主。
+        """
+        if "unable to open database file" not in raw:
+            return f"打开数据库失败 {self.db_path}：{raw}"
+
+        parent = self.db_path.parent
+        who = (
+            f"uid={os.getuid()}"
+            if hasattr(os, "getuid")
+            else os.environ.get("USERNAME", "unknown")
+        )
+
+        if not parent.exists():
+            hint = f"数据目录不存在：{parent}"
+        elif not os.access(parent, os.W_OK):
+            hint = (
+                f"数据目录不可写：{parent}（当前用户 {who}）。"
+                "Docker 部署的常见原因是 -v 挂载的宿主目录属主不是容器运行用户；"
+                "在宿主机执行 chown -R 1000:1000 <该挂载目录> 后重启容器即可"
+                "（镜像自带 entrypoint 会在 root 启动时自动修正，若被 --user 或只读挂载绕过则需手工处理）。"
+            )
+        else:
+            hint = (
+                f"数据目录可写但仍无法创建 {self.db_path.name}："
+                "请检查磁盘是否已满、inode 是否耗尽，或该路径是否位于只读文件系统。"
+            )
+        return f"打开数据库失败：{hint}"
 
     def init_schema(self) -> None:
         with self._lock, self.connect() as conn:
