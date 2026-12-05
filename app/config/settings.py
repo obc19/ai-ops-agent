@@ -145,6 +145,10 @@ class Settings(BaseSettings):
     remediation_freeze_windows: str = ""
     remediation_agent_url: str = ""            # 主机 Agent 网关地址（传统服务器执行通道）
     remediation_agent_token: str = ""
+    # mTLS：Agent 端要求客户端证书时必须有；三者都配才启用
+    remediation_agent_cert: str = ""           # 客户端证书（.crt）
+    remediation_agent_key: str = ""            # 客户端私钥（.key）
+    remediation_agent_ca: str = ""             # 校验 Agent 服务端证书的 CA（不配则用系统 CA）
     remediation_verify_timeout: int = Field(default=240, ge=0)
 
     # ---- 指标组（Prometheus profile 化：接传统服务器的前提）----

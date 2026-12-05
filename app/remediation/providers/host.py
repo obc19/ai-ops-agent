@@ -38,13 +38,38 @@ class HostAgentProvider(ActionProvider):
 
     @property
     def available(self) -> bool:
-        return bool(self.settings.remediation_agent_url and self.settings.remediation_agent_token)
+        if not (self.settings.remediation_agent_url and self.settings.remediation_agent_token):
+            return False
+        # 只配证书不配私钥（或反之）时握手必然失败，提前判不可用，别等到执行才报错
+        has_cert = bool(self.settings.remediation_agent_cert)
+        has_key = bool(self.settings.remediation_agent_key)
+        return has_cert == has_key
 
     @property
     def unavailable_reason(self) -> str:
         if not self.settings.remediation_agent_url:
             return "未配置主机 Agent 网关（REMEDIATION_AGENT_URL），主机动作不可执行"
-        return "未配置 Agent 签名密钥（REMEDIATION_AGENT_TOKEN），拒绝下发"
+        if not self.settings.remediation_agent_token:
+            return "未配置 Agent 签名密钥（REMEDIATION_AGENT_TOKEN），拒绝下发"
+        has_cert = bool(self.settings.remediation_agent_cert)
+        has_key = bool(self.settings.remediation_agent_key)
+        if has_cert and not has_key:
+            return "已配置客户端证书但缺少私钥（REMEDIATION_AGENT_KEY）"
+        if has_key and not has_cert:
+            return "已配置客户端私钥但缺少证书（REMEDIATION_AGENT_CERT）"
+        return ""
+
+    def _client_kwargs(self) -> dict[str, Any]:
+        """mTLS 参数：三者齐备才带上，否则保持普通 HTTPS。"""
+        kwargs: dict[str, Any] = {"timeout": 30.0, "trust_env": False}
+        cert = self.settings.remediation_agent_cert
+        key = self.settings.remediation_agent_key
+        ca = self.settings.remediation_agent_ca
+        if cert and key:
+            kwargs["cert"] = (cert, key)
+        if ca:
+            kwargs["verify"] = ca
+        return kwargs
 
     def _sign(self, body: bytes) -> str:
         return hmac.new(
@@ -57,7 +82,7 @@ class HostAgentProvider(ActionProvider):
         body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
         url = f"{self.settings.remediation_agent_url.rstrip('/')}/v1/{op}"
         try:
-            async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
+            async with httpx.AsyncClient(**self._client_kwargs()) as client:
                 resp = await client.post(
                     url,
                     content=body,

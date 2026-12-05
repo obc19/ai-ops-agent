@@ -153,8 +153,11 @@ remediation:
   approval_ttl: 600          # 审批有效期（秒），过期自动驳回
   confidence_threshold: 0.75 # 低于此置信度只给建议
   freeze_windows: ""         # 例如 "Sat 00:00-24:00"，命中则 L1 降级为审批
-  agent_url: ""              # 主机 Agent 网关（传统服务器执行通道）
-  agent_token: ""            # Agent 签名密钥，建议用环境变量注入
+  agent_url: ""              # 主机 Agent 网关（传统服务器执行通道）；多机请在 hosts.yaml 逐台写 agent_url
+  agent_token: ""            # Agent 签名密钥，建议用环境变量 REMEDIATION_AGENT_TOKEN 注入
+  agent_cert: ""             # mTLS 客户端证书；与 agent_key 必须成对配置，只配一半会判通道不可用
+  agent_key: ""
+  agent_ca: ""               # 校验 Agent 服务端证书的 CA，留空用系统 CA
   verify_timeout: 240
 
 # ---- 指标组（Prometheus profile）：接传统服务器的前提 ----

@@ -49,6 +49,8 @@ class DecisionInput:
     provider_detail: str = ""
     provider_dual_sign: bool = False
     kill_switch_open: bool = True
+    #: 主机纳管策略（hosts.yaml）：未登记 / suggest_only / actions_allow
+    host_policy: dict[str, Any] | None = None
 
 
 def decide(inp: DecisionInput) -> Decision:
@@ -67,6 +69,8 @@ def decide(inp: DecisionInput) -> Decision:
     gates.append(policy_gate)
     if policy_effect:
         reasons.append(policy_gate.detail)
+    if policy_effect == "blocked":
+        return _finish(DecisionKind.BLOCKED, inp, risk, gates, reasons, policy_gate.detail)
     if policy_effect == "suggest":
         # 策略说不许自动处置，就必须在这里短路：后面哪怕置信度 0.99、
         # 风险 L1、13 条护栏全过，都不能翻案。
@@ -177,7 +181,44 @@ def _finish(
 
 
 def _gate_env(inp: DecisionInput) -> tuple[GateResult, str]:
-    """环境闸门：策略是否允许该级别自动处置 + 是否处于冻结期。"""
+    """环境闸门：主机纳管策略 → 级别策略 → 冻结期。
+
+    主机策略排在最前：一台机器是否被纳管、是否只读，优先于"这条告警是什么级别"。
+    """
+    host = inp.host_policy or {}
+    if host.get("enforced"):
+        instance = host.get("instance") or "未知主机"
+        if not host.get("found"):
+            return (
+                GateResult(
+                    gate="环境与策略",
+                    passed=False,
+                    detail=f"{instance} 未在纳管清单 hosts.yaml 中登记，不允许自动处置",
+                    effect="suggest",
+                ),
+                "suggest",
+            )
+        if host.get("action_mode") == "suggest_only":
+            return (
+                GateResult(
+                    gate="环境与策略",
+                    passed=False,
+                    detail=f"{instance} 在清单中标记为 suggest_only（只给建议），不执行任何动作",
+                    effect="suggest",
+                ),
+                "suggest",
+            )
+        allow = host.get("actions_allow") or []
+        if allow and inp.action and host.get("action_listed") is False:
+            return (
+                GateResult(
+                    gate="环境与策略",
+                    passed=False,
+                    detail=f"动作 {inp.action.id} 不在 {instance} 的 actions_allow 内",
+                    effect="blocked",
+                ),
+                "blocked",
+            )
     if inp.routing and not inp.routing.allows_auto(inp.severity):
         return (
             GateResult(

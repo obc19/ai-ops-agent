@@ -14,6 +14,7 @@ from app.config.settings import Settings, get_settings
 from app.models.alert import Alert
 from app.models.diagnosis import DiagnosisReport
 from app.models.enums import (
+    ActionChannel,
     ApprovalDecision,
     DecisionKind,
     RemediationState,
@@ -31,7 +32,12 @@ from app.models.remediation import (
 from app.remediation.catalog import ActionCatalog, get_catalog
 from app.remediation.decider import DecisionInput, decide
 from app.remediation.executor import RemediationExecutor
-from app.remediation.providers import ProviderUnavailable, get_provider
+from app.remediation.hosts import HostSpec, get_hosts
+from app.remediation.providers import (
+    ProviderUnavailable,
+    UnavailableProvider,
+    get_provider,
+)
 from app.storage import get_store
 from app.storage.store import Store
 from app.utils.clock import utc_now
@@ -115,6 +121,26 @@ class RemediationService:
             "key": f"{anomaly.cluster}/{anomaly.namespace}/{name}",
         }
 
+    def _provider_for(self, action: Any, host: HostSpec | None) -> Any:
+        """按主机清单选通道。
+
+        - 只登记了 ssh 的机器：通道未启用，只能出操作单（不假装能执行）；
+        - 配了 per-host ``agent_url``：按机器下发，避免多台服务器全挤到同一个 Agent；
+        - 其余情况沿用全局配置。
+        """
+        if host is not None:
+            if host.channel == "ssh":
+                return UnavailableProvider(
+                    ActionChannel.SSH,
+                    f"{host.instance} 只登记了受限 SSH 通道（未启用），只能生成操作单",
+                )
+            if host.agent_url:
+                scoped = self.settings.model_copy(
+                    update={"remediation_agent_url": host.agent_url}
+                )
+                return get_provider(action.channel, scoped)
+        return get_provider(action.channel, self.settings)
+
     def _facts(self, target: dict[str, Any], key: str) -> dict[str, Any]:
         now = utc_now()
         since = now - timedelta(seconds=self.settings.remediation_cooldown)
@@ -174,7 +200,14 @@ class RemediationService:
 
         supplied = dict(params or {})
         normalized = action.normalized(supplied)
-        provider = get_provider(action.channel, self.settings)
+
+        # 主机纳管策略（hosts.yaml）：决定这台机器能不能动、走哪条通道、发给哪个 Agent
+        registry = get_hosts(self.settings)
+        instance_name = str(target.get("instance") or target.get("name") or "")
+        host = registry.get(instance_name)
+        host_policy = registry.policy_for(instance_name, action.id)
+
+        provider = self._provider_for(action, host)
         available = provider.available
         detail = provider.unavailable_reason
         instances = 1
@@ -221,6 +254,7 @@ class RemediationService:
                 provider_detail=detail,
                 provider_dual_sign=provider.dual_sign,
                 kill_switch_open=bool(switch["enabled"] or switch["shadow"]),
+                host_policy=host_policy,
                 diff=diff,
                 **facts,
             )
