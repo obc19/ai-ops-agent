@@ -177,7 +177,9 @@ async def approve(
     actor: str = Depends(require_operator),
     role: Role = Depends(current_role),
 ) -> dict:
-    approver = payload.approver or actor
+    # 审批人只能取自令牌身份：请求体里的 approver 仅在「未启用鉴权的本地体验模式」下作为代填。
+    # 否则任何持 operator 令牌的人都能把审批人写成别人的名字，四人眼与审计追溯同时失效。
+    approver = actor if actor != "anonymous" else (payload.approver or actor)
     try:
         rem = get_remediation_service().approve(
             remediation_id, approver=approver, note=payload.note, allow_self=role is Role.ADMIN
@@ -197,9 +199,10 @@ async def reject(
     payload: RejectRequest,
     actor: str = Depends(require_operator),
 ) -> dict:
+    audit_approver = actor if actor != "anonymous" else (payload.approver or actor)
     try:
         rem = get_remediation_service().reject(
-            remediation_id, approver=payload.approver or actor, note=payload.note
+            remediation_id, approver=audit_approver, note=payload.note
         )
     except RemediationConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

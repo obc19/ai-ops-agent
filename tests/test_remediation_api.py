@@ -155,3 +155,56 @@ def test_switch_roundtrip_is_audited():
 def test_detail_404_for_missing_remediation():
     assert client.get("/api/v1/remediation/rem-000000000000-abcdef").status_code == 404
     assert client.get("/api/v1/remediation/rem-000000000000-abcdef/sheet").status_code == 404
+
+
+def test_approver_identity_cannot_be_spoofed(monkeypatch):
+    """启用鉴权后审批人只能来自令牌身份，请求体里的名字必须被忽略。
+
+    否则任何持 operator 令牌的人都能把审批人填成别人的名字，
+    「申请人 ≠ 审批人」的四人眼约束与审计追溯会同时失效。
+    """
+    from app.config.settings import get_settings
+
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "operator_token", "op-token-test")
+    monkeypatch.setattr(cfg, "auth_token", "admin-token-test")
+    monkeypatch.setattr(cfg, "viewer_token", "")
+
+    store = get_store()
+    alert = _alert(store, "audit-svc")
+    op = {"X-Auth-Token": "op-token-test"}
+    admin = {"X-Auth-Token": "admin-token-test"}
+    resp = client.post(
+        "/api/v1/remediation",
+        json={
+            "alert_id": alert.id,
+            "action_id": "k8s.deploy.scale",
+            "params": {"namespace": "prod", "name": "audit-svc", "replicas": 5},
+        },
+        headers=op,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["decision"] == "approval"
+    rid = body["remediation"]["id"]
+
+    # 伪造 approver 无效：身份被令牌钉成 operator，与申请人相同 → 四人眼拒绝
+    spoofed = client.post(
+        f"/api/v1/remediation/{rid}/approve",
+        json={"approver": "someone-else", "note": "冒充他人"},
+        headers=op,
+    )
+    assert spoofed.status_code == 403
+    assert "四人眼" in spoofed.json()["detail"]
+
+    # 换真实身份审批：请求体仍写别人名字，落库的必须是令牌身份
+    approved = client.post(
+        f"/api/v1/remediation/{rid}/approve",
+        json={"approver": "someone-else", "note": "管理员审批"},
+        headers=admin,
+    )
+    assert approved.status_code == 200, approved.text
+    approvals = store.list_approvals(rid)
+    assert approvals, "审批记录必须留痕"
+    assert approvals[-1].approver == "admin"
+    assert "someone-else" not in [a.approver for a in approvals]
