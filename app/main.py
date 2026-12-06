@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import api_router
@@ -25,14 +25,47 @@ logger = get_logger(__name__)
 
 STARTED_AT = utc_now()
 
-FALLBACK_HTML = """<!doctype html>
+# 控制台静态产物：镜像里是 /app/frontend/dist，源码运行时是 ./frontend/dist
+CONSOLE_DIST = PROJECT_ROOT / "frontend" / "dist"
+
+# 这些前缀不是前端路由，不能被 SPA 兜底吞掉
+_RESERVED_PREFIXES = ("api/", "_mock", "assets/", "docs", "redoc", "openapi.json", "healthz")
+
+
+def console_status() -> dict:
+    """控制台产物的现状。
+
+    前端没进镜像时，/ 以前只会安安静静返回一页提示，日志里一个字都没有——
+    部署完「打不开界面」就是这么被误当成 bug 的。所以状态必须能被查到。
+    """
+    index_file = CONSOLE_DIST / "index.html"
+    assets_dir = CONSOLE_DIST / "assets"
+    asset_count = len(list(assets_dir.glob("*"))) if assets_dir.is_dir() else 0
+    return {
+        "built": index_file.exists(),
+        "path": str(CONSOLE_DIST),
+        "assets": asset_count,
+    }
+
+
+def _fallback_html(status: dict) -> str:
+    """前端缺失时的说明页：直接告诉人「重建镜像」，而不是让人去猜。"""
+    return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>ai-ops-agent</title>
-<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:48px;
-background:#0b1020;color:#e8ecf6}h1{font-size:22px;margin:0 0 12px}p{color:#a9b4cc;line-height:1.7}
-code{background:#161d33;padding:2px 6px;border-radius:4px}a{color:#6ea8fe}</style></head>
-<body><h1>ai-ops-agent 后端已启动</h1>
-<p>前端控制台尚未构建。执行 <code>cd frontend && npm install && npm run build</code> 后刷新本页即可看到控制台。</p>
-<p>API 文档：<a href="/docs">/docs</a>　｜　健康检查：<a href="/healthz">/healthz</a></p>
+<style>body{{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:48px;
+background:#0b1020;color:#e8ecf6}}h1{{font-size:22px;margin:0 0 12px}}p{{color:#a9b4cc;line-height:1.9}}
+code,pre{{background:#161d33;padding:2px 6px;border-radius:4px;color:#cfe0ff}}
+pre{{padding:12px 14px;line-height:1.6;overflow-x:auto}}a{{color:#6ea8fe}}</style></head>
+<body><h1>后端已启动，但控制台前端不在这份产物里</h1>
+<p>进程没有找到 <code>{status["path"]}/index.html</code>，所以这里只能给出提示页。</p>
+<p><b>用 Docker 部署：</b>说明容器跑的是旧镜像（<code>docker compose up -d</code> 不会自动重建镜像）。
+重新构建一次即可：</p>
+<pre>cd deploy
+docker compose build --no-cache
+docker compose up -d</pre>
+<p>确认镜像里到底有没有前端：<code>docker compose exec ai-ops-agent ls /app/frontend/dist</code></p>
+<p><b>源码运行：</b><code>cd frontend &amp;&amp; npm install &amp;&amp; npm run build</code> 后刷新本页。</p>
+<p>API 文档：<a href="/docs">/docs</a>　｜　健康检查：<a href="/healthz">/healthz</a>（其中的 console.built 字段即为本状态）</p>
 </body></html>"""
 
 
@@ -47,6 +80,16 @@ async def lifespan(app: FastAPI):
         settings.detect_interval,
         settings.data_dir,
     )
+    console = console_status()
+    if console["built"]:
+        logger.info("控制台前端已就绪：%s（%d 个静态资源）", console["path"], console["assets"])
+    else:
+        logger.warning(
+            "控制台前端未打包：%s 不存在，访问 / 只会看到提示页。\n"
+            "  Docker：cd deploy && docker compose build --no-cache && docker compose up -d\n"
+            "  源码：  cd frontend && npm install && npm run build",
+            console["path"],
+        )
     await get_scheduler().start()
     try:
         if settings.llm_enabled:
@@ -133,6 +176,8 @@ async def healthz() -> JSONResponse:
             "scheduler_rounds": scheduler.rounds,
             "uptime_seconds": round((utc_now() - STARTED_AT).total_seconds(), 1),
             "started_at": fmt_local(STARTED_AT),
+            # built=false 就是「镜像里没带控制台」，排障第一眼看这里
+            "console": console_status(),
             "llm": {
                 "configured": settings.llm_enabled,
                 "model": settings.llm_model,
@@ -145,17 +190,36 @@ async def healthz() -> JSONResponse:
 
 @app.get("/", include_in_schema=False)
 async def index():
-    dist = PROJECT_ROOT / "frontend" / "dist"
-    if (dist / "index.html").exists():
-        from fastapi.responses import FileResponse
-
-        return FileResponse(dist / "index.html")
-    return HTMLResponse(FALLBACK_HTML)
+    index_file = CONSOLE_DIST / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+    return HTMLResponse(_fallback_html(console_status()))
 
 
-_dist = PROJECT_ROOT / "frontend" / "dist"
-if _dist.exists():  # 前端构建产物存在时挂载静态资源
-    app.mount("/assets", StaticFiles(directory=_dist / "assets", check_dir=False), name="assets")
+# 挂载必须写在下面的兜底路由之前：Starlette 按注册顺序匹配，
+# 顺序反了 /assets/*.js 会先被 catch-all 命中，页面变成白屏。
+if CONSOLE_DIST.is_dir():
+    app.mount(
+        "/assets",
+        StaticFiles(directory=CONSOLE_DIST / "assets", check_dir=False),
+        name="assets",
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def spa_fallback(full_path: str):
+    """控制台用 hash 路由，这里只是兜底：
+
+    直接把 /remediation 这类链接发给同事时也要能落到控制台，而不是 404。
+    带后缀的（.js/.png/.ico）和 API 前缀一律不拦，避免把真实 404 变成 200 的 HTML。
+    """
+    last_segment = full_path.rsplit("/", 1)[-1]
+    if full_path.startswith(_RESERVED_PREFIXES) or "." in last_segment:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    index_file = CONSOLE_DIST / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+    return HTMLResponse(_fallback_html(console_status()), status_code=503)
 
 
 def run() -> None:

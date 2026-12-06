@@ -6,14 +6,21 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ghcr.io/obc19/ai-ops-agent:latest
+    # 用本地标签，别写 registry 全名：镜像不存在时 compose 会去 registry 拉一个旧镜像，
+    # 而旧镜像里可能根本没有控制台前端 —— 表现为「容器跑起来了，打开页面只有一行提示」。
+    # pull_policy: build 明确表示「永远用本地 Dockerfile 构建」。
+    image: ai-ops-agent:local
+    pull_policy: build
     container_name: ai-ops-agent
     ports:
-      - "8080:8080"
+      # 容器内外同端口，只改一个变量 PORT 即可（宿主机 8080 被占用时设 PORT=8081）。
+      # 若想「容器内固定 8080、只在宿主机换端口」，把下面这行改成 - "8081:8080"
+      # 并保持 PORT=8080 —— 两边端口不一致时，自监控拨测与 healthcheck 容易错位。
+      - "${PORT:-8080}:${PORT:-8080}"
     environment:
       # 默认 mock 模式，开箱即用；接真实环境时改为 false 并配置下方数据源地址
       MOCK_MODE: "${MOCK_MODE:-true}"
-      PORT: "8080"
+      PORT: "${PORT:-8080}"
       DATA_DIR: /data
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       DETECT_INTERVAL: "${DETECT_INTERVAL:-10}"
@@ -66,11 +73,21 @@ services:
       - /proc:/host/proc:ro
       - /:/host/root:ro
     healthcheck:
+      # 端口取自 PORT，避免改了监听端口而探针仍打 8080 → 容器被误判 unhealthy
       test:
         - CMD
         - python
         - -c
-        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status==200 else 1)"
+        - |
+          import os, sys, urllib.request
+          port = os.environ.get("PORT", "8080")
+          try:
+              ok = urllib.request.urlopen(
+                  "http://127.0.0.1:%s/healthz" % port, timeout=2
+              ).status == 200
+          except Exception:
+              ok = False
+          sys.exit(0 if ok else 1)
       interval: 30s
       timeout: 3s
       retries: 3

@@ -327,6 +327,23 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 # 打开 http://127.0.0.1:8080
 ```
 
+> **页面打开只有一行「后端已启动」的提示，没有控制台？**
+> 说明**运行中的镜像里没有前端产物**（前端是在构建镜像的第一阶段用 `vite build` 产出的，不是源码运行时才编的）。
+> 最常见的原因是 `docker compose up -d` 只重建容器、不重建镜像，用的还是早先那个不含前端的旧镜像。
+>
+> ```bash
+> # 1. 先确认镜像里到底有没有产物（没有会报 No such file or directory）
+> docker compose exec ai-ops-agent ls /app/frontend/dist
+> # 2. 确认没有产物后，强制重建（不要省 --no-cache，构建缓存会保留旧层）
+> docker compose build --no-cache
+> docker compose up -d
+> # 3. 再验一次：console.built 必须是 true
+> curl -s http://127.0.0.1:8080/healthz | grep -o '"console":{[^}]*}'
+> ```
+>
+> 构建日志里应该能看到两个 `FROM`（`node:20-alpine` 前端阶段 + `python:3.11-slim` 运行阶段）；
+> 只有 python 那一段，说明你用的 Dockerfile 是旧版本，`git pull` 后重建。
+
 > **启动即退出、日志里有 `unable to open database file`？**
 > `-v ./data:/data` 会用宿主机目录的属主覆盖镜像内的权限，容器里的 `appuser`(1000) 写不进去。
 > 镜像的 entrypoint 会在 root 启动时自动修正属主，正常情况下不用管；
@@ -342,6 +359,9 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 ### 2. 单容器
 
 ```bash
+# 先构建镜像：控制台前端是在这一步编进镜像的，不构建就没有界面
+docker build -f deploy/Dockerfile -t ai-ops-agent:latest .
+
 docker run -d --name ai-ops-agent -p 8080:8080 \
   -e LLM_API_KEY=sk-xxxxxxxx \
   -e LLM_BASE_URL=https://api.deepseek.com/v1 \
@@ -350,8 +370,10 @@ docker run -d --name ai-ops-agent -p 8080:8080 \
   -v $(pwd)/config:/etc/aiops:ro \
   -v /proc:/host/proc:ro \
   -e SERVER_PROC_ROOT=/host/proc \
-  ghcr.io/obc19/ai-ops-agent:latest
+  ai-ops-agent:latest
 ```
+
+> 打开页面只有一行「后端已启动」提示 = 你跑的镜像不含前端产物，按上一节的第 2 步重建即可。
 
 > **`-v /proc:/host/proc:ro` 是「监测服务器状态」的关键。**
 > 不挂它，平台只能看到容器自己的负载与内存，节点真实状态是看不到的。
@@ -461,7 +483,7 @@ ops-cli alerts && ops-cli report <诊断ID>
 所有可变项都在仓库根目录的 `config/` 里，运行时整目录挂载到 `/etc/aiops`：
 
 ```bash
-docker run -v $(pwd)/config:/etc/aiops:ro ... ghcr.io/obc19/ai-ops-agent:latest
+docker run -v $(pwd)/config:/etc/aiops:ro ... ai-ops-agent:latest
 ```
 
 ```
