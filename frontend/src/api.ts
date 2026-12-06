@@ -15,7 +15,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) headers['Authorization'] = `Bearer ${token}`
   const resp = await fetch(path, { ...init, headers: { ...headers, ...(init.headers || {}) } })
   if (resp.status === 401) throw new Error('鉴权失败：请在右上角填入 AUTH_TOKEN')
-  if (!resp.ok) throw new Error(`请求失败 HTTP ${resp.status}`)
+  if (!resp.ok) {
+    // 409/403 的 detail 是「为什么不能批」的关键信息（参数已变、申请人不能自批…），
+    // 只报状态码会让审批人一脸茫然
+    let detail = ''
+    try {
+      const body = await resp.json()
+      detail = typeof body?.detail === 'string' ? body.detail : ''
+    } catch {
+      detail = ''
+    }
+    throw new Error(detail ? `${detail}（HTTP ${resp.status}）` : `请求失败 HTTP ${resp.status}`)
+  }
   const type = resp.headers.get('content-type') || ''
   if (type.includes('application/json')) return (await resp.json()) as T
   return (await resp.text()) as unknown as T
@@ -59,6 +70,18 @@ export const api = {
   remediationActions: () => request<any>('/api/v1/remediation/actions'),
   remediationRouting: () => request<any>('/api/v1/remediation/routing'),
   remediationSwitch: () => request<any>('/api/v1/remediation/switch'),
+  remediationApprove: (id: string, note = '') =>
+    request<any>(`/api/v1/remediation/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ note })
+    }),
+  remediationReject: (id: string, note = '') =>
+    request<any>(`/api/v1/remediation/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ note })
+    }),
+  remediationExecute: (id: string) =>
+    request<any>(`/api/v1/remediation/${id}/execute`, { method: 'POST' }),
   remediationSetSwitch: (enabled: boolean | null, shadow: boolean | null) =>
     request<any>('/api/v1/remediation/switch', {
       method: 'PUT',

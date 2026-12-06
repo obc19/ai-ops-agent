@@ -53,6 +53,7 @@ onMounted(loadHealth)
       <router-link to="/chat">对话式运维</router-link>
       <router-link to="/alerts">告警</router-link>
       <router-link to="/diagnoses">诊断</router-link>
+      <router-link to="/remediation">处置</router-link>
       <router-link to="/knowledge">知识库</router-link>
       <router-link to="/audit">审计</router-link>
       <div class="mode">
