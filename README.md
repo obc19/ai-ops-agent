@@ -328,21 +328,24 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 ```
 
 > **页面打开只有一行「后端已启动」的提示，没有控制台？**
-> 说明**运行中的镜像里没有前端产物**（前端是在构建镜像的第一阶段用 `vite build` 产出的，不是源码运行时才编的）。
-> 最常见的原因是 `docker compose up -d` 只重建容器、不重建镜像，用的还是早先那个不含前端的旧镜像。
+> 说明**运行中的镜像里没有前端产物**（前端是构建镜像第一阶段用 `vite build` 产出的，不是源码运行时才编的）。
+> 两个叠加的原因：代码不是最新的（旧 Dockerfile 没有前端阶段），以及 `docker compose up -d` 只重建容器、不重建镜像。
+> 按顺序走一遍：
 >
 > ```bash
-> # 1. 先确认镜像里到底有没有产物（没有会报 No such file or directory）
-> docker compose exec ai-ops-agent ls /app/frontend/dist
-> # 2. 确认没有产物后，强制重建（不要省 --no-cache，构建缓存会保留旧层）
-> docker compose build --no-cache
+> cd ai-ops-agent
+> git pull                                              # ① 代码先最新，别拿旧 Dockerfile 重建
+> grep -c "frontend-build" deploy/Dockerfile             # ② 必须是 2；是 0 就说明拉到的代码太旧
+> cd deploy
+> docker compose exec ai-ops-agent ls /app/frontend/dist # ③ 看当前镜像里到底有没有产物
+> docker compose build --no-cache                        # ④ 重建（省 --no-cache 会复用旧层）
 > docker compose up -d
-> # 3. 再验一次：console.built 必须是 true
-> curl -s http://127.0.0.1:8080/healthz | grep -o '"console":{[^}]*}'
+> curl -s http://127.0.0.1:8080/healthz | grep -o '"console":{[^}]*}'   # ⑤ built 必须为 true
 > ```
 >
-> 构建日志里应该能看到两个 `FROM`（`node:20-alpine` 前端阶段 + `python:3.11-slim` 运行阶段）；
-> 只有 python 那一段，说明你用的 Dockerfile 是旧版本，`git pull` 后重建。
+> - ② 为 0：远端还没有新代码，先在开发机 `git push`，服务器再 pull；
+> - ④ 的日志里应该看到两个 `FROM`（`node:20-alpine` + `python:3.11-slim`）；
+> - ⑤ 还是 `"built":false`：镜像没换掉，看 `docker compose config | grep image` 是不是指向了某个远端 tag。
 
 > **启动即退出、日志里有 `unable to open database file`？**
 > `-v ./data:/data` 会用宿主机目录的属主覆盖镜像内的权限，容器里的 `appuser`(1000) 写不进去。
