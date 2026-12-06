@@ -63,3 +63,30 @@ def test_p0_within_cooldown_does_not_realert(settings):
     assert second is False
     fresh = policy.db.get_alert(alert.id)
     assert fresh is not None and fresh.count >= 2
+
+
+def test_preview_detects_duplicate_without_writing(settings):
+    """预判不得改库：它只是用来决定「要不要花一次大模型调用」。"""
+    policy = AlertPolicy(settings=settings)
+    anomaly = _anomaly(target="svc-preview")
+    existing, would_notify = policy.preview(anomaly)
+    assert existing is None and would_notify is True
+
+    alert, _ = policy.register(anomaly, _report(anomaly))
+    before = policy.db.get_alert(alert.id).count
+    dup, would_notify_again = policy.preview(anomaly)
+    assert dup is not None and dup.id == alert.id
+    assert would_notify_again is False
+    assert policy.db.get_alert(alert.id).count == before  # 预判不递增
+
+
+def test_touch_counts_without_creating_new_alert(settings):
+    policy = AlertPolicy(settings=settings)
+    anomaly = _anomaly(target="svc-touch")
+    alert, _ = policy.register(anomaly, _report(anomaly))
+    for _ in range(3):
+        policy.touch(alert, anomaly)
+    fresh = policy.db.get_alert(alert.id)
+    assert fresh is not None
+    assert fresh.count == 4
+    assert fresh.last_seen_at >= fresh.created_at

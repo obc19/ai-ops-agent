@@ -49,10 +49,19 @@ class DetectionScheduler:
         store.purge(self.settings.retention_days)
         while not self._stop.is_set():
             try:
-                results = await pipeline.run_detection_once()
+                # dedupe_active=True：同一条未恢复异常在聚合窗口内不重跑诊断，
+                # 否则持续故障会按检测周期反复调用大模型（10s 一轮 ≈ 每天 8k 次）
+                results = await pipeline.run_detection_once(dedupe_active=True)
                 self.rounds += 1
                 if results:
-                    logger.info("第 %d 轮检测处理了 %d 条异常", self.rounds, len(results))
+                    fresh = sum(1 for item in results if item.alert_is_new)
+                    logger.info(
+                        "第 %d 轮检测处理 %d 条异常（新增告警 %d，聚合抑制 %d）",
+                        self.rounds,
+                        len(results),
+                        fresh,
+                        len(results) - fresh,
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 调度循环不得因单轮失败退出

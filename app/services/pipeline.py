@@ -24,6 +24,8 @@ class PipelineResult:
     alert: Alert
     notifications: list[NotificationResult] = field(default_factory=list)
     alert_is_new: bool = True
+    # 命中聚合被抑制：本轮没有重跑诊断，报告是上一次的
+    suppressed: bool = False
     # 同源收敛信息：根因 + 被抑制的异常 + 判定理由
     correlation: dict = field(default_factory=dict)
     # 处置摘要：影子模式下也会返回「本来会做什么」
@@ -35,6 +37,7 @@ class PipelineResult:
             "alert": self.alert.model_dump(mode="json"),
             "notifications": [n.model_dump(mode="json") for n in self.notifications],
             "alert_is_new": self.alert_is_new,
+            "suppressed": self.suppressed,
             "remediation": self.remediation,
         }
 
@@ -48,8 +51,30 @@ class DiagnosisPipeline:
         self.notifier = Notifier(self.settings)
 
     async def handle_anomaly(
-        self, anomaly: AnomalyEvent, notify: bool = True, correlation=None
+        self,
+        anomaly: AnomalyEvent,
+        notify: bool = True,
+        correlation=None,
+        dedupe_active: bool = False,
     ) -> PipelineResult:
+        """单条异常闭环。
+
+        ``dedupe_active``：调度器轮询时置 True —— 若该异常已被在聚合窗口内
+        的告警覆盖且本轮不需要再通知，就直接累加计数、复用上次诊断，
+        不再调用大模型。手动触发诊断（API）保持 False，确保拿到最新结论。
+        """
+        if dedupe_active:
+            existing, would_notify = self.policy.preview(anomaly)
+            if existing is not None and not would_notify:
+                self.policy.touch(existing, anomaly)
+                return PipelineResult(
+                    report=self._reuse_report(existing),
+                    alert=existing,
+                    alert_is_new=False,
+                    suppressed=True,
+                    correlation=correlation.to_public() if correlation is not None else {},
+                )
+
         report = await self.orchestrator.run(anomaly, correlation=correlation)
         alert, is_new = self.policy.register(anomaly, report)
 
@@ -83,7 +108,29 @@ class DiagnosisPipeline:
             remediation=remediation,
         )
 
-    async def run_detection_once(self, notify: bool = True) -> list[PipelineResult]:
+    def _reuse_report(self, alert: Alert) -> DiagnosisReport:
+        """复用上次诊断结论；记录缺失时给最小报告，保证结构不回退。"""
+        cached = None
+        if alert.diagnosis_id:
+            try:
+                cached = self.db.get_diagnosis(alert.diagnosis_id)
+            except Exception as exc:  # noqa: BLE001 - 缓存读取失败不阻断闭环
+                logger.warning("读取历史诊断失败（%s），改用告警摘要：%s", alert.diagnosis_id, exc)
+        if cached is not None:
+            return cached
+        return DiagnosisReport(
+            anomaly_id=alert.anomaly_id,
+            cluster=alert.cluster,
+            namespace=alert.namespace,
+            target=alert.target,
+            summary=alert.summary,
+            root_cause=alert.root_cause,
+            suggestion=list(alert.suggestion),
+        )
+
+    async def run_detection_once(
+        self, notify: bool = True, dedupe_active: bool = False
+    ) -> list[PipelineResult]:
         """一轮「采集 + 检测 + 关联收敛 + 逐组诊断」，调度器与 /diagnostics/detect 共用。
 
         关键点：**先收敛再诊断**。同一时刻的多条异常若来自同一条调用链，
@@ -121,7 +168,12 @@ class DiagnosisPipeline:
         for cluster in clusters:
             try:
                 results.append(
-                    await self.handle_anomaly(cluster.root, notify=notify, correlation=cluster)
+                    await self.handle_anomaly(
+                        cluster.root,
+                        notify=notify,
+                        correlation=cluster,
+                        dedupe_active=dedupe_active,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - 单条异常失败不影响其他
                 logger.exception("处理异常 %s 失败：%s", cluster.root.id, exc)

@@ -40,27 +40,59 @@ class AlertPolicy:
 
         self._apply_report(existing, anomaly, report)
 
-        # 升级：新异常级别更高 → 提级并立即通知
-        if anomaly.severity.rank < existing.severity.rank:
-            logger.info(
-                "告警升级：%s %s → %s", group_key, existing.severity.value, anomaly.severity.value
-            )
-            existing.severity = anomaly.severity
+        if self._should_notify(existing, anomaly):
+            if anomaly.severity.rank < existing.severity.rank:
+                logger.info(
+                    "告警升级：%s %s → %s",
+                    group_key,
+                    existing.severity.value,
+                    anomaly.severity.value,
+                )
+                existing.severity = anomaly.severity
+            else:
+                logger.info("P0 告警 %s 重新通知（已过冷却期）", existing.id)
             existing.mark_seen()
             self.db.save_alert(existing)
-            return existing, True
-
-        # P0 冷却期外再次通知；其余级别一律聚合
-        if anomaly.severity is Severity.P0 and not self._in_cooldown(existing):
-            existing.mark_seen()
-            self.db.save_alert(existing)
-            logger.info("P0 告警 %s 重新通知（已过冷却期）", existing.id)
             return existing, True
 
         existing.mark_seen()
         self.db.save_alert(existing)
         logger.info("告警聚合：%s 已存在（第 %d 次），不重复通知", group_key, existing.count)
         return existing, False
+
+    def preview(self, anomaly: AnomalyEvent) -> tuple[Alert | None, bool]:
+        """不改库，预判 register 会不会产生新告警 / 需要通知。
+
+        用途：调度器每轮都会检出同一条异常，若先跑完整诊断再判聚合，
+        持续故障期间就会按检测周期（默认 10s）反复调用大模型。
+        先预判再决定要不要诊断，能把重复开销挡在门外。
+        """
+        group_key = anomaly.group_key()
+        window_start = utc_now() - timedelta(seconds=self.settings.alert_group_window)
+        existing = self.db.find_alert_in_group(group_key, window_start)
+        if existing is None:
+            return None, True
+        return existing, self._should_notify(existing, anomaly)
+
+    def touch(self, alert: Alert, anomaly: AnomalyEvent) -> Alert:
+        """命中聚合：只累加次数与最后出现时间，不重跑诊断、不重复通知。"""
+        alert.mark_seen()
+        alert.summary = anomaly.summary or alert.summary
+        self.db.save_alert(alert)
+        logger.info(
+            "告警聚合：%s 已存在（第 %d 次），跳过重复诊断", alert.group_key, alert.count
+        )
+        return alert
+
+    def _should_notify(self, existing: Alert, anomaly: AnomalyEvent) -> bool:
+        """该异常是否应当触发新通知（新告警由调用方另行处理）。"""
+        # 升级：新异常级别更高 → 提级并立即通知
+        if anomaly.severity.rank < existing.severity.rank:
+            return True
+        # P0 冷却期外再次通知；其余级别一律聚合
+        if anomaly.severity is Severity.P0 and not self._in_cooldown(existing):
+            return True
+        return False
 
     # ---------- 内部 ----------
     def _create(
