@@ -129,6 +129,20 @@ def test_missing_params_fail_closed():
     assert "参数" in details or "未注册" in details
 
 
+def test_action_params_filled_from_target():
+    """namespace/name 属于「处置哪个对象」，应由目标自动补齐。
+
+    不补齐的话，回滚类动作会稳定因「缺少必填参数」被护栏拦下，
+    自动处置链路等于永远走不到审批。
+    """
+    alert = _alert(get_store(), "payment-service", confidence=0.9)
+    body = _propose(alert_id=alert.id, action_id="k8s.deploy.rollback")
+    assert body["decision"] == "approval"
+    params = body["remediation"]["params"]
+    assert params["namespace"] == "prod"
+    assert params["name"] == "payment-service"
+
+
 def test_unknown_action_reports_suggest():
     alert = _alert(get_store(), "search-service")
     body = _propose(alert_id=alert.id, action_id="k8s.pod.evict_random")

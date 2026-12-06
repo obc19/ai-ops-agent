@@ -199,6 +199,12 @@ class RemediationService:
             return None, decision
 
         supplied = dict(params or {})
+        # 动作参数里与本对象同名的键默认取对象自身：``回滚上一版本`` 需要
+        # namespace/name，而这两项本来就是「要处置哪个对象」的一部分。
+        # 不补齐的话，自动处置会因为「缺少必填参数」被护栏拦下，等于永远动不了。
+        for key in ("cluster", "namespace", "name", "instance"):
+            if key not in supplied and target.get(key):
+                supplied[key] = target[key]
         normalized = action.normalized(supplied)
 
         # 主机纳管策略（hosts.yaml）：决定这台机器能不能动、走哪条通道、发给哪个 Agent
