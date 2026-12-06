@@ -16,7 +16,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     TZ=Asia/Shanghai \
     DATA_DIR=/data \
-    PORT=8080
+    PORT=18080
 
 # 配置发现顺序：CONFIG_FILE → CONFIG_DIR/aiops.yaml → /etc/aiops/aiops.yaml → /app/config/aiops.yaml
 # 所以 -v $(pwd)/config:/etc/aiops:ro 挂上去就会自动生效，不用额外加环境变量
@@ -46,11 +46,11 @@ COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 # 容器报 "no such file or directory"（看起来像文件不存在，其实是解释器路径带 \r）
 RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod 0755 /usr/local/bin/entrypoint.sh
 
-EXPOSE 8080
+EXPOSE 18080
 
-# 探针端口取自 PORT：改了监听端口而这里写死 8080 会让容器被误判 unhealthy
+# 探针端口取自 PORT：改了监听端口而这里写死 18080 会让容器被误判 unhealthy
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD python -c "import os, urllib.request, sys; port=os.environ.get('PORT','8080'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+port+'/healthz', timeout=2).status==200 else 1)"
+  CMD python -c "import os, urllib.request, sys; port=os.environ.get('PORT','18080'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:'+port+'/healthz', timeout=2).status==200 else 1)"
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["python", "-m", "app.main"]

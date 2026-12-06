@@ -198,7 +198,7 @@ export ENABLE_K8S_ADAPTER=true
 
 ```bash
 # 1. 起平台（非集群模式：显式关掉 K8s 采集，不配 Prometheus）
-docker run -d --name aiops -p 8080:8080 \
+docker run -d --name aiops -p 18080:18080 \
   -e MOCK_MODE=false \
   -e ENABLE_K8S_ADAPTER=false \
   -e SERVER_ENABLED=true \
@@ -311,7 +311,7 @@ cp .env.example .env
 验证是否真的接上了（不用等诊断跑完）：
 
 ```bash
-curl -X POST http://127.0.0.1:8080/api/v1/system/llm-test \
+curl -X POST http://127.0.0.1:18080/api/v1/system/llm-test \
   -H "Content-Type: application/json"
 # {"configured":true,"model":"deepseek-chat","ok":true,"latency_ms":780,"reply":"模型可用",...}
 ```
@@ -324,7 +324,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/system/llm-test \
 git clone https://github.com/obc19/ai-ops-agent.git
 cd ai-ops-agent/deploy
 docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，必须显式指定
-# 打开 http://127.0.0.1:8080
+# 打开 http://127.0.0.1:18080
 ```
 
 > **页面打开只有一行「后端已启动」的提示，没有控制台？**
@@ -340,7 +340,7 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 > docker compose exec ai-ops-agent ls /app/frontend/dist # ③ 看当前镜像里到底有没有产物
 > docker compose build --no-cache                        # ④ 重建（省 --no-cache 会复用旧层）
 > docker compose up -d
-> curl -s http://127.0.0.1:8080/healthz | grep -o '"console":{[^}]*}'   # ⑤ built 必须为 true
+> curl -s http://127.0.0.1:18080/healthz | grep -o '"console":{[^}]*}'   # ⑤ built 必须为 true
 > ```
 >
 > - ② 为 0：远端还没有新代码，先在开发机 `git push`，服务器再 pull；
@@ -365,7 +365,7 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 # 先构建镜像：控制台前端是在这一步编进镜像的，不构建就没有界面
 docker build -f deploy/Dockerfile -t ai-ops-agent:latest .
 
-docker run -d --name ai-ops-agent -p 8080:8080 \
+docker run -d --name ai-ops-agent -p 18080:18080 \
   -e LLM_API_KEY=sk-xxxxxxxx \
   -e LLM_BASE_URL=https://api.deepseek.com/v1 \
   -e LLM_MODEL=deepseek-chat \
@@ -391,14 +391,14 @@ kubectl -n aiops create secret generic ai-ops-agent-secrets \
   --from-literal=llm-api-key='sk-xxxxxxxx' \
   --from-literal=operator-token='<token>' --from-literal=viewer-token='<token>'
 kubectl apply -f deploy/k8s/
-kubectl -n aiops port-forward svc/ai-ops-agent 8080:80
+kubectl -n aiops port-forward svc/ai-ops-agent 18080:18080
 ```
 
 ### 4. 源码（本地开发）
 
 前后端分开跑，改前端代码即时热更新。
 
-**后端**（`http://127.0.0.1:8080`，mock 模式无需任何外部依赖）：
+**后端**（`http://127.0.0.1:18080`，mock 模式无需任何外部依赖）：
 
 ```bash
 python -m venv .venv && . .venv/bin/activate     # Windows: .venv\Scripts\activate
@@ -407,10 +407,10 @@ cp .env.example .env                              # 填 LLM_API_KEY（不填退�
 python -m app.main
 ```
 
-也可以 `MOCK_MODE=true PORT=8080 python -m app.main`。仓库里有 Makefile（`make dev` / `make test`），
+也可以 `MOCK_MODE=true PORT=18080 python -m app.main`。仓库里有 Makefile（`make dev` / `make test`），
 但 Windows 默认没装 make，直接用上面的 python 命令即可。
 
-**前端**（另开一个终端，`http://localhost:5173`，`/api`、`/_mock` 自动代理到 8080）：
+**前端**（另开一个终端，`http://localhost:5173`，`/api`、`/_mock` 自动代理到 18080）：
 
 ```bash
 cd frontend
@@ -421,7 +421,7 @@ npm run dev
 > 用 `localhost` 而不是 `127.0.0.1` 打开 5173：Vite 默认只监听 IPv6 的 `::1`，
 > 在部分环境里 `127.0.0.1:5173` 会连不上而 `localhost:5173` 正常。
 
-**单端口模式**（前端构建产物由 FastAPI 直接托管，只暴露 8080）：
+**单端口模式**（前端构建产物由 FastAPI 直接托管，只暴露 18080）：
 
 ```bash
 cd frontend && npm run build && cd ..
@@ -460,7 +460,7 @@ chat:
 诊断详情页报告末尾会写 `LLM 参与：是/否`；审计页能看到 `llm_egress` 记录（模型名、脱敏命中项、往返内容预览）。
 
 ```bash
-curl "http://127.0.0.1:8080/api/v1/audit?egress_only=true"
+curl "http://127.0.0.1:18080/api/v1/audit?egress_only=true"
 ```
 
 ### 看一眼完整闭环
@@ -468,10 +468,10 @@ curl "http://127.0.0.1:8080/api/v1/audit?egress_only=true"
 注入故障 → 自动检测诊断 → 分级告警 → 确认入库：
 
 ```bash
-curl -X POST http://127.0.0.1:8080/_mock/fault \
+curl -X POST http://127.0.0.1:18080/_mock/fault \
   -H "Content-Type: application/json" -d '{"target":"order-service","severity":"P0"}'
 
-curl -X POST http://127.0.0.1:8080/api/v1/diagnostics/detect \
+curl -X POST http://127.0.0.1:18080/api/v1/diagnostics/detect \
   -H "Content-Type: application/json" -d '{"notify":true}'
 
 ops-cli alerts && ops-cli report <诊断ID>
@@ -516,7 +516,7 @@ config/
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `MOCK_MODE` | `true` | 用内置 mock 数据源，无需外部依赖 |
-| `PORT` / `DATA_DIR` | `8080` / `./data` | 服务端口与数据目录（SQLite、向量库、审计） |
+| `PORT` / `DATA_DIR` | `18080` / `./data` | 服务端口与数据目录（SQLite、向量库、审计） |
 | `SERVER_ENABLED` | `true` | 服务器本体采集开关 |
 | `SERVER_PROC_ROOT` | `/proc` | 读哪个 `/proc`；容器内看宿主机填 `/host/proc` |
 | `SERVER_DISK_PATHS` | `/` | 磁盘使用率路径，逗号分隔 |

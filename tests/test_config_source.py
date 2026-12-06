@@ -114,3 +114,11 @@ def test_missing_config_file_is_not_fatal(tmp_path, monkeypatch):
     assert resolve_config_file() is None or resolve_config_file().name == "aiops.yaml"
     s = Settings()  # 读不到配置也要正常启动，走默认值
     assert s.app_name == "ai-ops-agent"
+
+
+def test_default_port_avoids_business_ports(monkeypatch):
+    """默认端口不能是 80 / 8080 这类业务系统高占用端口，否则装上去就撞。"""
+    monkeypatch.delenv("PORT", raising=False)
+    # 不读本地 .env：那是各人的临时覆盖，测的是代码里的默认值
+    assert Settings.model_fields["port"].default == 18080
+    assert Settings(_env_file=None).port not in (80, 443, 3000, 8000, 8080)

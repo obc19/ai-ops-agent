@@ -40,7 +40,9 @@ class Settings(BaseSettings):
     version: str = "0.7.0"
     mock_mode: bool = True
     host: str = "0.0.0.0"
-    port: int = 8080
+    # 默认 18080：80 / 8080 / 8000 / 3000 这类端口业务系统占用率太高，
+    # 装在一台已有服务的机器上十有八九要改端口，索性默认就用一个不容易撞的
+    port: int = 18080
     log_level: str = "INFO"
     data_dir: Path = Path("./data")
 

@@ -18,7 +18,7 @@
 runtime:
   mock_mode: true            # true = 内置 mock 数据源，不接任何外部系统即可跑通全链路
   host: 0.0.0.0
-  port: 8080
+  port: 18080                # 刻意避开 80/8080：业务系统常用端口，装上就撞
   log_level: INFO            # DEBUG / INFO / WARNING / ERROR
   data_dir: ./data           # SQLite / 向量库 / 审计日志目录；容器内由 DATA_DIR=/data 覆盖
 

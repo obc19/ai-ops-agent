@@ -12,7 +12,7 @@ import sys
 
 import httpx
 
-DEFAULT_API = os.environ.get("AIOPS_API", "http://127.0.0.1:8080")
+DEFAULT_API = os.environ.get("AIOPS_API", "http://127.0.0.1:18080")
 PREFIX = "/api/v1"
 
 

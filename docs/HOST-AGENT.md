@@ -124,7 +124,7 @@ curl -sS -X POST http://127.0.0.1:9700/v1/precheck \
 
 ```bash
 # 注入一条主机磁盘告警 → 发起处置 → 应看到 auto/approval，而不是 blocked
-curl -X POST http://127.0.0.1:8080/api/v1/remediation -H 'Content-Type: application/json' \
+curl -X POST http://127.0.0.1:18080/api/v1/remediation -H 'Content-Type: application/json' \
   -d '{"alert_id":"<id>","action_id":"host.disk.cleanup",
        "params":{"instance":"db-prod-01","path":"/var/log","older_than_days":7}}'
 ```

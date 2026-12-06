@@ -77,7 +77,7 @@ K8s events ┘                                                    ▼
 | Docker | 20.10+（使用 compose 需 v2 插件） |
 | 内存 | 建议分配 512MB（设计目标：空闲占用 ≤256MB） |
 | 磁盘 | 镜像 <300MB（含前端产物）+ 数据目录（按 `RETENTION_DAYS` 增长） |
-| 网络 | 容器需能访问数据源地址与 LLM 地址；控制台端口 8080 |
+| 网络 | 容器需能访问数据源地址与 LLM 地址；控制台端口 18080 |
 
 无需预装 Python、Node，前端产物已打包在镜像内。
 
@@ -153,7 +153,7 @@ docker compose logs -f ai-ops-agent     # 看启动日志
 启动日志里应有一行：`模型已接入：deepseek-chat @ api.deepseek.com（密钥 sk-x…abcd）`。
 如果看到的是 `====` 框住的「未检测到 LLM_API_KEY」，说明环境变量没传进容器。
 
-打开 <http://127.0.0.1:8080> 即为控制台。默认 `MOCK_MODE=true`，无需任何数据源即可看到完整链路。
+打开 <http://127.0.0.1:18080> 即为控制台。默认 `MOCK_MODE=true`，无需任何数据源即可看到完整链路。
 
 停止与清理：
 
@@ -164,7 +164,7 @@ docker compose down          # 停止并移除容器，数据保留在 deploy/da
 ### 3.2 用单容器启动
 
 ```bash
-docker run -d --name ai-ops-agent -p 8080:8080 \
+docker run -d --name ai-ops-agent -p 18080:18080 \
   -e MOCK_MODE=true \
   -e LLM_API_KEY=sk-xxxxxxxx \
   -e LLM_BASE_URL=https://api.deepseek.com/v1 \
@@ -178,7 +178,7 @@ docker logs -f ai-ops-agent | head -5     # 确认「模型已接入」
 接真实环境时把环境变量换成实际值（建议用 `--env-file .env` 传入，模板见仓库根目录 `.env.example`）：
 
 ```bash
-docker run -d --name ai-ops-agent -p 8080:8080 \
+docker run -d --name ai-ops-agent -p 18080:18080 \
   -e MOCK_MODE=false \
   -e PROMETHEUS_URL=http://prometheus.monitoring:9090 \
   -e ELASTICSEARCH_URL=http://elasticsearch.logging:9200 \
@@ -213,7 +213,7 @@ kubectl apply -f deploy/k8s/20-workload.yaml
 kubectl apply -f deploy/k8s/30-ingress-networkpolicy.yaml
 
 kubectl -n aiops rollout status deploy/ai-ops-agent
-kubectl -n aiops port-forward svc/ai-ops-agent 8080:80
+kubectl -n aiops port-forward svc/ai-ops-agent 18080:18080
 ```
 
 ConfigMap 挂到 `/etc/aiops`，`CONFIG_DIR` 已在清单里指好。没建这个 ConfigMap 也能起（`optional: true`），
@@ -233,13 +233,13 @@ python -m venv .venv
 . .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r deploy/requirements.txt
 
-MOCK_MODE=true PORT=8080 python -m app.main
+MOCK_MODE=true PORT=18080 python -m app.main
 ```
 
 PowerShell 不支持前置赋值，改用：
 
 ```powershell
-$env:MOCK_MODE="true"; $env:PORT="8080"; $env:LLM_API_KEY="sk-xxxxxxxx"
+$env:MOCK_MODE="true"; $env:PORT="18080"; $env:LLM_API_KEY="sk-xxxxxxxx"
 python -m app.main
 ```
 
@@ -248,7 +248,7 @@ python -m app.main
 ```bash
 cd frontend
 npm install
-npm run dev     # 开发用：http://127.0.0.1:5173，热更新，/api 已代理到 8080
+npm run dev     # 开发用：http://127.0.0.1:5173，热更新，/api 已代理到 18080
 npm run build   # 构建产物，之后由 FastAPI 在 / 直接托管
 ```
 
@@ -266,7 +266,7 @@ pip install -e .        # 用 editable 安装，CLI 才能找到仓库里的 con
 服务起来后先做这一步，能省掉后面 90% 的「为什么报告像模板」的排查。
 
 ```bash
-curl -X POST http://127.0.0.1:8080/api/v1/system/llm-test
+curl -X POST http://127.0.0.1:18080/api/v1/system/llm-test
 ```
 
 成功：
@@ -292,12 +292,12 @@ curl -X POST http://127.0.0.1:8080/api/v1/system/llm-test
 
 | 地址 | 用途 |
 | --- | --- |
-| `http://127.0.0.1:8080/` | 控制台（总览 / 告警 / 诊断 / 知识库 / 审计） |
-| `http://127.0.0.1:8080/docs` | OpenAPI 交互文档，可直接试调接口 |
-| `http://127.0.0.1:8080/healthz` | 健康检查：调度器状态、已跑轮次、运行时长、**模型是否接入** |
+| `http://127.0.0.1:18080/` | 控制台（总览 / 告警 / 诊断 / 知识库 / 审计） |
+| `http://127.0.0.1:18080/docs` | OpenAPI 交互文档，可直接试调接口 |
+| `http://127.0.0.1:18080/healthz` | 健康检查：调度器状态、已跑轮次、运行时长、**模型是否接入** |
 
 ```bash
-curl -s http://127.0.0.1:8080/healthz
+curl -s http://127.0.0.1:18080/healthz
 # {"status":"ok","version":"0.3.0","mock_mode":true,"scheduler_running":true,
 #  "scheduler_rounds":8,"uptime_seconds":82.4,
 #  "llm":{"configured":true,"model":"deepseek-chat","provider":"api.deepseek.com","mode":"llm"}}
@@ -354,7 +354,7 @@ config/
 **Docker（单容器）**
 
 ```bash
-docker run -d --name ai-ops-agent -p 8080:8080 \
+docker run -d --name ai-ops-agent -p 18080:18080 \
   -v $(pwd)/config:/etc/aiops:ro \
   -e LLM_API_KEY=sk-xxxx \
   -v $(pwd)/data:/data \
@@ -420,7 +420,7 @@ detection: {interval: 5, alert_cooldown: 600}
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `MOCK_MODE` | `true` | `true` 用内置 mock 数据源，无需外部依赖；`false` 走真实数据源 |
-| `HOST` / `PORT` | `0.0.0.0` / `8080` | 监听地址与端口，控制台与 API 共用 |
+| `HOST` / `PORT` | `0.0.0.0` / `18080` | 监听地址与端口，控制台与 API 共用 |
 | `DATA_DIR` | `./data` | SQLite、向量库、审计日志的存放目录 |
 | `LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `DETECT_INTERVAL` | `10` | 轮询检测周期（秒），决定故障发现延迟 |
@@ -542,7 +542,7 @@ topology:
 **看效果**
 
 ```bash
-curl -s http://127.0.0.1:8080/api/v1/topology | jq '.path'
+curl -s http://127.0.0.1:18080/api/v1/topology | jq '.path'
 ```
 
 ```
@@ -770,7 +770,7 @@ rules:
 **运行时熔断**：开关状态存库，改它不用改配置也不用重启。
 
 ```bash
-curl -X PUT http://127.0.0.1:8080/api/v1/remediation/switch \
+curl -X PUT http://127.0.0.1:18080/api/v1/remediation/switch \
   -H 'Content-Type: application/json' -d '{"enabled": true, "shadow": true}'
 ```
 
@@ -837,10 +837,10 @@ Mock 控制面（仅 mock 模式有意义）：`POST /_mock/fault`、`POST /_moc
 
 ### 5.3 命令行
 
-`ops-cli` 是对 REST API 的封装，默认连 `http://127.0.0.1:8080`。
+`ops-cli` 是对 REST API 的封装，默认连 `http://127.0.0.1:18080`。
 
 ```bash
-ops-cli --api http://127.0.0.1:8080 --token <TOKEN> <子命令>
+ops-cli --api http://127.0.0.1:18080 --token <TOKEN> <子命令>
 
 ops-cli health                       # 健康检查
 ops-cli overview                     # 全局总览
@@ -893,10 +893,10 @@ event: done      ← 完整消息（含全部卡片），前端以此为准覆�
 ```
 
 ```bash
-SID=$(curl -s -X POST http://127.0.0.1:8080/api/v1/chat/sessions \
+SID=$(curl -s -X POST http://127.0.0.1:18080/api/v1/chat/sessions \
   -H 'Content-Type: application/json' -d '{"alert_id":"<告警ID>"}' | jq -r .id)
 
-curl -N -X POST "http://127.0.0.1:8080/api/v1/chat/sessions/$SID/messages" \
+curl -N -X POST "http://127.0.0.1:18080/api/v1/chat/sessions/$SID/messages" \
   -H 'Content-Type: application/json' -d '{"text":"能修吗"}'
 ```
 
@@ -915,27 +915,27 @@ curl -N -X POST "http://127.0.0.1:8080/api/v1/chat/sessions/$SID/messages" \
 
 ```bash
 # 1) 启动（mock 模式）
-docker run -d --name ai-ops-agent -p 8080:8080 -e MOCK_MODE=true \
+docker run -d --name ai-ops-agent -p 18080:18080 -e MOCK_MODE=true \
   -v $(pwd)/data:/data ghcr.io/obc19/ai-ops-agent:latest
 
 # 2) 注入一个 CPU 故障：order-service
-curl -s -X POST http://127.0.0.1:8080/_mock/fault \
+curl -s -X POST http://127.0.0.1:18080/_mock/fault \
   -H "Content-Type: application/json" \
   -d '{"target":"order-service","metric":"cpu_usage_percent","severity":"P0","magnitude":3.0}'
 
 # 3) 等一个检测周期（默认 10s），或者立刻强制检测
-curl -s -X POST http://127.0.0.1:8080/api/v1/diagnostics/detect \
+curl -s -X POST http://127.0.0.1:18080/api/v1/diagnostics/detect \
   -H "Content-Type: application/json" -d '{"notify":true}'
 
 # 4) 看告警与诊断
-curl -s "http://127.0.0.1:8080/api/v1/alerts?severity=P0"
-curl -s "http://127.0.0.1:8080/api/v1/diagnostics" | head -c 400
+curl -s "http://127.0.0.1:18080/api/v1/alerts?severity=P0"
+curl -s "http://127.0.0.1:18080/api/v1/diagnostics" | head -c 400
 
 # 5) mock 模式下四个渠道的通知都进了接收端
-curl -s http://127.0.0.1:8080/_mock/sink | head -c 400
+curl -s http://127.0.0.1:18080/_mock/sink | head -c 400
 
 # 6) 清场
-curl -s -X POST http://127.0.0.1:8080/_mock/reset
+curl -s -X POST http://127.0.0.1:18080/_mock/reset
 ```
 
 ### 6.2 接入真实 Prometheus + Elasticsearch
@@ -952,8 +952,8 @@ python -m app.main
 验证：
 
 ```bash
-curl -s http://127.0.0.1:8080/api/v1/clusters/sources   # 看数据源是否配好
-curl -s http://127.0.0.1:8080/api/v1/clusters/prod-cluster/health
+curl -s http://127.0.0.1:18080/api/v1/clusters/sources   # 看数据源是否配好
+curl -s http://127.0.0.1:18080/api/v1/clusters/prod-cluster/health
 ```
 
 > 查询语句来自 `config/profiles/*.yaml`：云原生默认按 `namespace` / `pod` 聚合。
@@ -968,7 +968,7 @@ Alertmanager 配置：
 receivers:
   - name: aiops
     webhook_configs:
-      - url: http://ai-ops-agent.aiops.svc:8080/api/v1/ingest/alertmanager
+      - url: http://ai-ops-agent.aiops.svc:18080/api/v1/ingest/alertmanager
         send_resolved: false
 ```
 
@@ -1005,15 +1005,15 @@ export ALERT_CHANNELS=feishu
 
 ```bash
 # 1) 用一条诊断报告生成经验草稿
-curl -s -X POST http://127.0.0.1:8080/api/v1/knowledge \
+curl -s -X POST http://127.0.0.1:18080/api/v1/knowledge \
   -H "Content-Type: application/json" -d '{"diagnosis_id":"<诊断ID>"}'
 
 # 2) 人工确认入库（confirmed_by 必填）
-curl -s -X POST http://127.0.0.1:8080/api/v1/knowledge/<经验ID>/confirm \
+curl -s -X POST http://127.0.0.1:18080/api/v1/knowledge/<经验ID>/confirm \
   -H "Content-Type: application/json" -d '{"confirmed_by":"alice"}'
 
 # 3) 再次触发同类故障，报告里会出现 rag_hits
-curl -s -X POST http://127.0.0.1:8080/_mock/fault \
+curl -s -X POST http://127.0.0.1:18080/_mock/fault \
   -H "Content-Type: application/json" -d '{"target":"order-service"}'
 ```
 
@@ -1043,13 +1043,13 @@ export OPERATOR_TOKEN=op-token-xxx
 export VIEWER_TOKEN=view-token-xxx
 
 # 只读接口用 viewer 即可
-curl -s -H "Authorization: Bearer view-token-xxx" http://127.0.0.1:8080/api/v1/alerts
+curl -s -H "Authorization: Bearer view-token-xxx" http://127.0.0.1:18080/api/v1/alerts
 
 # 写操作用 operator
 curl -s -X POST -H "X-Auth-Token: op-token-xxx" \
   -H "Content-Type: application/json" \
   -d '{"confirmed_by":"alice"}' \
-  http://127.0.0.1:8080/api/v1/alerts/<告警ID>/confirm
+  http://127.0.0.1:18080/api/v1/alerts/<告警ID>/confirm
 ```
 
 ### 6.8 敏感数据的外发行为
@@ -1067,9 +1067,9 @@ curl -s -X POST -H "X-Auth-Token: op-token-xxx" \
 
 ```bash
 # 1) 看外发通道与命中的敏感规则
-curl -s "http://127.0.0.1:8080/api/v1/audit?egress_only=true&limit=10" | python3 -m json.tool
+curl -s "http://127.0.0.1:18080/api/v1/audit?egress_only=true&limit=10" | python3 -m json.tool
 # 2) 看是否发生过拦截
-curl -s "http://127.0.0.1:8080/api/v1/audit?action=llm_egress_blocked&limit=10"
+curl -s "http://127.0.0.1:18080/api/v1/audit?action=llm_egress_blocked&limit=10"
 ```
 
 > 需要「敏感数据完全不出网」的组织，应改为在**内网自建一个 OpenAI 兼容端点**（如 vLLM + Qwen），
@@ -1084,7 +1084,7 @@ curl -s "http://127.0.0.1:8080/api/v1/audit?action=llm_egress_blocked&limit=10"
 **第一步：让平台能看见这台机器**
 
 ```bash
-docker run -d -p 8080:8080 \
+docker run -d -p 18080:18080 \
   -v /proc:/host/proc:ro \
   -v /:/host/root:ro \
   -e SERVER_PROC_ROOT=/host/proc \
@@ -1155,7 +1155,7 @@ targets:
 | 容器启动即退出，日志 `sqlite3.OperationalError: unable to open database file` | `-v ./data:/data` 会用宿主机目录的属主覆盖镜像内的权限，容器内 `appuser`(1000) 写不进去。镜像自带的 entrypoint 在 root 启动时会自动修正属主；若仍失败（NFS、`docker run --user` 指定非 root、只读挂载绕过了修正），在宿主机执行 `chown -R 1000:1000 ./data` 后重启容器 |
 | 打开首页只看到「后端已启动，前端控制台尚未构建」 | 源码方式运行且没构建前端。执行 `cd frontend && npm install && npm run build` 后刷新 |
 | Windows 控制台日志中文乱码 | 控制台代码页为 936。启动前 `set PYTHONIOENCODING=utf-8`（PowerShell：`$env:PYTHONIOENCODING="utf-8"`） |
-| 端口被占用 | 换端口 `--server.port` 不适用本项目，直接 `PORT=8090 python -m app.main`；注意前端 dev 代理写死 8080，换端口需同步改 `frontend/vite.config.ts` |
+| 端口被占用 | 换端口 `--server.port` 不适用本项目，直接 `PORT=18081 python -m app.main`；注意前端 dev 代理写死 18080，换端口需同步改 `frontend/vite.config.ts` |
 | `curl` 访问 127.0.0.1 报 502 / 连不上 | 系统代理拦截了回环地址。加 `--noproxy '*'`，或设 `NO_PROXY=127.0.0.1,localhost`。应用内部对数据源与渠道的 HTTP 调用已统一 `trust_env=False`，不受影响 |
 | 告警「发了但收不到」 | mock 模式下通知只进 `/_mock/sink`；真实模式检查 `ALERT_CHANNELS` 是否包含该渠道、Webhook 是否可达、加签密钥是否正确 |
 | 告警反复重发 | 调大 `ALERT_COOLDOWN`；P0 不参与抑制，会按升级策略重新通知，属预期行为 |

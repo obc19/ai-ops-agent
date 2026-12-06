@@ -128,16 +128,16 @@ OIDC 身份、Helm、多副本。属于规模化阶段，不是首交付的必�
 cd frontend && npm run build
 
 # 3. 端到端闭环（mock）
-curl -X POST http://127.0.0.1:8080/_mock/fault -H "Content-Type: application/json" -d '{"target":"order-service"}'
-curl -X POST http://127.0.0.1:8080/api/v1/diagnostics/detect -H "Content-Type: application/json" -d '{"notify":false}'
+curl -X POST http://127.0.0.1:18080/_mock/fault -H "Content-Type: application/json" -d '{"target":"order-service"}'
+curl -X POST http://127.0.0.1:18080/api/v1/diagnostics/detect -H "Content-Type: application/json" -d '{"notify":false}'
 # 取告警 ID 后发起 L2 处置，确认 decision=approval，再 approve → execute → succeeded
 
 # 4. 拦截路径
-curl -X POST http://127.0.0.1:8080/api/v1/remediation -H "Content-Type: application/json" \
+curl -X POST http://127.0.0.1:18080/api/v1/remediation -H "Content-Type: application/json" \
   -d '{"alert_id":"<id>","action_id":"host.reboot"}'   # 期望 blocked + 操作单
 
 # 5. 权限（配置 OPERATOR_TOKEN 后）
-curl -X POST http://127.0.0.1:8080/api/v1/remediation/<rid>/execute -H "X-Auth-Token: <viewer>"   # 期望 403
+curl -X POST http://127.0.0.1:18080/api/v1/remediation/<rid>/execute -H "X-Auth-Token: <viewer>"   # 期望 403
 
 # 6. 主机 Agent（部署到测试机后）
 curl -sS http://<host>:9700/v1/health      # 期望 ok=true，policy.digest 有值
