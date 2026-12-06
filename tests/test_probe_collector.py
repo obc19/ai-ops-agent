@@ -76,6 +76,30 @@ async def test_explicit_missing_config_falls_back_to_bundled(tmp_path):
     assert collector.targets
 
 
+def test_port_placeholder_follows_listen_port(tmp_path):
+    # 自监控拨测写死端口时，一改 PORT 就会稳定 P0（平台把自己判死）
+    cfg = _write_probes(
+        tmp_path, [{"name": "self", "url": "http://127.0.0.1:{port}/healthz"}]
+    )
+    settings = Settings(probe_enabled=True, probe_config=str(cfg), port=8081)
+    assert load_probes(settings)[0].url == "http://127.0.0.1:8081/healthz"
+
+
+def test_env_style_port_placeholder_supported(tmp_path):
+    cfg = _write_probes(
+        tmp_path, [{"name": "self", "url": "http://127.0.0.1:${PORT}/healthz"}]
+    )
+    settings = Settings(probe_enabled=True, probe_config=str(cfg), port=9000)
+    assert load_probes(settings)[0].url == "http://127.0.0.1:9000/healthz"
+
+
+def test_bundled_self_console_uses_configured_port():
+    # 仓库自带的 probes.yaml 不得写死端口，否则部署换端口即误报
+    settings = Settings(probe_enabled=True, probe_config="", port=8081)
+    self_target = next(t for t in load_probes(settings) if t.name == "self-console")
+    assert "127.0.0.1:8081/" in self_target.url
+
+
 async def test_probe_measures_segments(tmp_path, local_server):
     cfg = _write_probes(
         tmp_path, [{"name": "local", "url": f"http://127.0.0.1:{local_server}/", "expect_status": 200}]

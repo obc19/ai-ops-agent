@@ -33,6 +33,18 @@ class BaseChannel(ABC):
 
     # ---------- 通用 ----------
     @property
+    def configured(self) -> bool:
+        """是否具备投递条件。
+
+        与「投递失败」严格区分：地址没填属于**没配**，不是**发不出去**。
+        混为一谈会让日志出现「成功 无 / 共 4」这种看起来全面故障、实际只是没配置的假象。
+        mock 模式下所有渠道都回退到内置接收端，因此视为可用。
+        """
+        if self.settings.mock_mode:
+            return True
+        return bool(self.endpoint)
+
+    @property
     def endpoint(self) -> str:
         url = self.configured_url
         if url:

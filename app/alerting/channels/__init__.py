@@ -20,20 +20,39 @@ CHANNEL_TYPES: dict[str, type[BaseChannel]] = {
 }
 
 
-def build_channels(names: list[str], settings=None) -> list[BaseChannel]:
-    channels = []
+def split_channels(
+    names: list[str], settings=None
+) -> tuple[list[BaseChannel], list[str]]:
+    """把路由渠道拆成（可投递, 未配置的名字）。
+
+    分开返回是为了让调用方能准确说清「谁没配」，而不是把未配置也算成发送失败。
+    """
+    ready: list[BaseChannel] = []
+    missing: list[str] = []
     for name in names:
-        cls = CHANNEL_TYPES.get(name.strip().lower())
+        key = name.strip().lower()
+        cls = CHANNEL_TYPES.get(key)
         if cls is None:
             continue
-        channels.append(cls(settings) if settings is not None else cls())
-    return channels
+        channel = cls(settings) if settings is not None else cls()
+        if channel.configured:
+            ready.append(channel)
+        else:
+            missing.append(channel.name)
+    return ready, missing
+
+
+def build_channels(names: list[str], settings=None) -> list[BaseChannel]:
+    """只构建**已配置**的渠道；未配置的由 ``split_channels`` 单独报出。"""
+    ready, _ = split_channels(names, settings)
+    return ready
 
 
 __all__ = [
     "BaseChannel",
     "CHANNEL_TYPES",
     "build_channels",
+    "split_channels",
     "FeishuChannel",
     "DingTalkChannel",
     "EmailChannel",

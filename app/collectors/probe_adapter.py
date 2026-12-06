@@ -22,6 +22,7 @@ DNS 解析、TCP 建连、TLS 握手、还是服务端首字节。
 
 from __future__ import annotations
 
+import re
 import socket
 import time
 from dataclasses import dataclass
@@ -41,6 +42,17 @@ logger = get_logger(__name__)
 
 PROBE_FILENAME = "probes.yaml"
 MAX_HISTORY_POINTS = 180
+
+# ``{port}`` / ``${PORT}`` 会被替换成平台实际监听端口。
+# 为什么需要：self-console 这类「自己探自己」的目标如果写死端口，
+# 一改 PORT（比如宿主机 8080 被占用改成 8081）就会变成恒定 P0 —— 平台把自己判死。
+# 让端口跟着运行配置走，配置就不用跟着端口一起改。
+_PORT_PLACEHOLDER = re.compile(r"\$\{PORT\}|\{PORT\}|\{port\}", re.IGNORECASE)
+
+
+def _substitute_port(url: str, port: int) -> str:
+    return _PORT_PLACEHOLDER.sub(str(port), url)
+
 
 
 @dataclass
@@ -94,10 +106,11 @@ def load_probes(settings) -> list[ProbeTarget]:
             logger.error("拨测配置解析失败（%s）：%s", path, exc)
             return []
         targets: list[ProbeTarget] = []
+        port = int(getattr(settings, "port", 8080) or 8080)
         for item in payload.get("targets") or []:
             if not isinstance(item, dict) or not item.get("url"):
                 continue
-            url = str(item["url"])
+            url = _substitute_port(str(item["url"]), port)
             name = str(item.get("name") or urlsplit(url).netloc or url)
             try:
                 expect = int(item.get("expect_status", 200))

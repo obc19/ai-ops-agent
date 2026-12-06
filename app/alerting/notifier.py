@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
-from app.alerting.channels import build_channels
+from app.alerting.channels import split_channels
 from app.alerting.routing import RoutingTable, get_routing
 from app.config.settings import Settings, get_settings
 from app.models.alert import Alert, NotificationResult
@@ -33,9 +33,16 @@ class Notifier:
         self, alert: Alert, channels: list[str] | None = None
     ) -> list[NotificationResult]:
         names = channels if channels is not None else self.channels_for(alert)
-        targets = build_channels(names, self.settings)
+        targets, missing = split_channels(names, self.settings)
         if not targets:
-            logger.warning("告警 %s 无可用渠道（路由结果 %s）", alert.id, names)
+            # 没配地址 ≠ 发不出去。这种情况告警仍在控制台可见，
+            # 若按「投递失败」记录，值班会误判成通知通道故障去排查。
+            logger.info(
+                "告警 %s（%s）仅站内可见：渠道 %s 均未配置投递地址（改 .env 或 config/aiops.yaml 后重启生效）",
+                alert.id,
+                alert.severity.value,
+                ", ".join(missing) or "无",
+            )
             return []
         results = await asyncio.gather(
             *(channel.send(alert) for channel in targets), return_exceptions=True
@@ -51,10 +58,11 @@ class Notifier:
                 )
         succeeded = [r.channel for r in final if r.ok]
         logger.info(
-            "告警 %s（%s）投递完成：成功 %s / 共 %d",
+            "告警 %s（%s）投递完成：成功 %s / 共 %d%s",
             alert.id,
             alert.severity.value,
             succeeded or "无",
             len(final),
+            f"（未配置跳过：{', '.join(missing)}）" if missing else "",
         )
         return final

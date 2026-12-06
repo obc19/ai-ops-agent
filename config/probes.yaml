@@ -16,9 +16,10 @@
 targets:
   # name：报告与告警里显示的对象名，建议用「业务-环境」形式
   # url：完整地址，支持 http / https
+  #      可用 {port} 或 ${PORT} 占位——启动时替换成平台实际监听端口（PORT）
   # expect_status：期望状态码。填 200 时按 2xx 判定，填其它值则严格相等
   - name: self-console
-    url: http://127.0.0.1:8080/healthz
+    url: http://127.0.0.1:{port}/healthz
     expect_status: 200
 
   # 下面这些是示例，按你的实际服务改；不用的直接删掉或注释

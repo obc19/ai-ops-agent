@@ -18,6 +18,11 @@ class WebChannel(BaseChannel):
     def configured_url(self) -> str:
         return ""
 
+    @property
+    def configured(self) -> bool:
+        # 控制台渠道不需要任何外部地址，告警落库即已展示
+        return True
+
     def build_payload(self, alert: Alert) -> dict:
         return {
             "alert_id": alert.id,

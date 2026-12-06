@@ -23,6 +23,13 @@ class EmailChannel(BaseChannel):
     def configured_url(self) -> str:
         return ""
 
+    @property
+    def configured(self) -> bool:
+        # 邮件走 SMTP 而非 HTTP，不能用基类的 endpoint 判断
+        if self.settings.mock_mode:
+            return True
+        return bool(self.settings.smtp_host and self.settings.alert_email_to)
+
     def build_payload(self, alert: Alert) -> dict:
         body = self.summary_line(alert)
         if alert.suggestion:
