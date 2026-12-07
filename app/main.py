@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -100,13 +101,19 @@ async def lifespan(app: FastAPI):
                 settings.llm_key_masked,
             )
         else:
+            key_state = (
+                "容器进程里根本没有 LLM_API_KEY 这个变量"
+                if "LLM_API_KEY" not in os.environ
+                else "LLM_API_KEY 存在但为空"
+            )
             logger.warning(
                 "=" * 72
-                + "\n未检测到 LLM_API_KEY：诊断链路将退化为规则模式，"
-                "大模型不参与分析。\n"
+                + f"\n未检测到 LLM_API_KEY（{key_state}）：诊断链路将退化为规则模式。\n"
                 "AIOps 的价值来自模型对指标的推理，请先配置密钥后重启：\n"
-                "  .env 或容器环境变量：LLM_API_KEY=sk-xxx\n"
-                "  可选覆盖：LLM_BASE_URL / LLM_MODEL（默认 DeepSeek）\n"
+                "  .env：LLM_API_KEY=sk-xxx（可选覆盖 LLM_BASE_URL / LLM_MODEL）\n"
+                "  Docker：compose 只读 deploy/.env，密钥在仓库根目录 .env 时\n"
+                "          需由 compose 的 env_file 指过去，然后 docker compose up -d --force-recreate\n"
+                "  自查变量到底进没进容器：docker compose exec ai-ops-agent env | grep -i llm\n"
                 "配置后打开控制台，顶部横幅点「测试连接」即可验证是否真的连通。\n"
                 + "=" * 72
             )

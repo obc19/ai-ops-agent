@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 import ssl
 import time
@@ -26,9 +27,27 @@ PROBE_MESSAGES = [
     {"role": "user", "content": "ping"},
 ]
 
+# 配置环节要看的三个变量：缺失 / 存在但为空 / 已赋值，三种情况的处理完全不同
+LLM_ENV_KEYS = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
+
 
 def _stage(name: str, ok: bool, detail: str, **extra: Any) -> dict[str, Any]:
     return {"stage": name, "ok": ok, "detail": detail, **extra}
+
+
+def env_presence() -> dict[str, str]:
+    """进程环境（即容器内真实环境）里这些变量的状态。
+
+    区分「缺失」与「空值」很有必要：缺失说明注入环节没生效（compose 没读到 .env），
+    空值说明注入了但值为空 —— 前者改密钥没用，得先修注入链路。
+    """
+    state: dict[str, str] = {}
+    for key in LLM_ENV_KEYS:
+        if key not in os.environ:
+            state[key] = "missing"
+        else:
+            state[key] = "set" if os.environ[key].strip() else "empty"
+    return state
 
 
 async def _resolve(host: str, port: int, timeout: float) -> tuple[bool, str]:
@@ -88,13 +107,34 @@ async def diagnose(settings: Settings | None = None) -> dict[str, Any]:
 
     # ① 配置：没密钥时后面全部无意义
     if not cfg.llm_enabled:
-        stages.append(_stage("config", False, "未配置 LLM_API_KEY 或 LLM_BASE_URL，当前为规则模式"))
+        state = env_presence()
+        empty = [k for k, v in state.items() if v == "empty"]
+        missing = [k for k, v in state.items() if v == "missing"]
+        detail = "未配置 LLM_API_KEY 或 LLM_BASE_URL，当前为规则模式"
+        if empty:
+            detail += f"（{'、'.join(empty)} 存在但为空）"
+        elif missing:
+            detail += f"（容器进程内没有 {'、'.join(missing)}）"
+        stages.append(_stage("config", False, detail, env=state))
+
+        hints = ["在 .env 或容器环境变量里填 LLM_API_KEY 后重建/重启容器"]
+        if missing:
+            hints.append(
+                "变量在容器里根本不存在 → 是注入环节没生效，不是密钥写错。"
+                "自查：docker compose exec ai-ops-agent env | grep -i llm"
+            )
+            hints.append(
+                "Docker 部署：compose 只读 deploy/.env，密钥放在仓库根目录 .env 时"
+                "必须由 compose 的 env_file 指过去（新版本已内置 ../.env），"
+                "旧版本改用 docker compose --env-file ../.env up -d"
+            )
         return {
             "ok": False,
             "verdict": "unconfigured",
             "summary": "未配置模型，系统正在用规则引擎出结论（不是故障）",
             "stages": stages,
-            "hints": ["在 .env 或容器环境变量里填 LLM_API_KEY 后重建/重启容器"],
+            "hints": hints,
+            "env": state,
         }
     stages.append(
         _stage(

@@ -17,7 +17,9 @@ import pytest
 
 from app.config.settings import Settings
 from app.llm.client import chat_text, proxy_env
-from app.llm.diagnose import diagnose
+from app.llm.diagnose import diagnose, env_presence
+
+LLM_KEYS = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
 
 CONFIG = {"status": 200, "body": {"choices": [{"message": {"content": "模型可用"}}]}}
 
@@ -68,6 +70,32 @@ def test_unconfigured_returns_rule_mode_hint():
     assert result["verdict"] == "unconfigured"
     assert result["ok"] is False
     assert _stage(result, "config")["ok"] is False
+
+
+def test_unconfigured_points_at_injection_not_at_the_key(monkeypatch):
+    """「.env 里明明填了，容器却报未配置」是注入链路断了，提示必须指向 env_file。
+
+    否则用户只会反复换密钥 —— 而密钥从没进过容器。
+    """
+    for key in LLM_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    result = asyncio.run(diagnose(Settings(llm_api_key="", llm_base_url="https://x/v1")))
+    assert result["env"]["LLM_API_KEY"] == "missing"
+    joined = " ".join(result["hints"])
+    assert "env_file" in joined
+    assert "env | grep -i llm" in joined
+
+
+def test_empty_env_is_distinguished_from_missing(monkeypatch):
+    """空值 vs 缺失：一个是要改值，一个是要先修注入。"""
+    monkeypatch.setenv("LLM_API_KEY", "   ")
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    presence = env_presence()
+    assert presence["LLM_API_KEY"] == "empty"
+    assert presence["LLM_BASE_URL"] == "missing"
+
+    result = asyncio.run(diagnose(Settings(llm_api_key="", llm_base_url="https://x/v1")))
+    assert "存在但为空" in _stage(result, "config")["detail"]
 
 
 def test_ok_when_every_stage_passes(fake_llm):
