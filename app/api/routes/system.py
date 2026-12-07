@@ -17,7 +17,8 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import require_auth, require_operator
 from app.config.settings import get_settings
-from app.llm.client import LLMError, chat_text
+from app.llm.client import LLMError, chat_text, proxy_env
+from app.llm.diagnose import diagnose
 from app.storage import get_store
 from app.utils.logging import get_logger
 
@@ -47,8 +48,25 @@ def snapshot() -> dict:
         "provider": s.llm_provider,
         "api_key_masked": s.llm_key_masked,
         "timeout_seconds": s.llm_timeout,
+        "connect_timeout_seconds": s.llm_connect_timeout,
+        "trust_env": s.llm_trust_env,
+        # 环境里存在的代理变量：本地与服务器表现不一致时，这里是第一现场
+        "proxy_env": proxy_env(),
         "hint": "" if s.llm_enabled else UNCONFIGURED_HINT,
     }
+
+
+@router.get("/llm-diagnose", summary="分段诊断模型连通性：配置/代理/DNS/TCP/HTTP")
+async def llm_diagnose(actor: str = Depends(require_operator)) -> dict:
+    result = await diagnose(get_settings())
+    if not result.get("ok"):
+        get_store().append_audit(
+            "llm_diagnose",
+            {"verdict": result.get("verdict", ""), "summary": result.get("summary", "")[:200]},
+            actor=actor,
+            egress=True,
+        )
+    return result
 
 
 @router.get("/llm", summary="模型配置状态（密钥打码）")
@@ -72,13 +90,28 @@ async def llm_test(actor: str = Depends(require_operator)) -> dict:
         latency = round((time.perf_counter() - started) * 1000)
         message = str(exc)
         logger.error("模型连通性检测失败：%s", message[:300])
+        # 失败时再分段诊断：确认是配错、DNS、出口、代理还是密钥。
+        # 成功路径不做这一步，避免每次自检都多花几秒。
+        diagnosis = await diagnose(cfg)
         get_store().append_audit(
             "llm_probe_failed",
-            {"model": cfg.llm_model, "provider": cfg.llm_provider, "error": message[:300]},
+            {
+                "model": cfg.llm_model,
+                "provider": cfg.llm_provider,
+                "error": message[:300],
+                "verdict": diagnosis.get("verdict", ""),
+            },
             actor=actor,
             egress=True,
         )
-        return {**base, "ok": False, "latency_ms": latency, "reply": "", "error": message}
+        return {
+            **base,
+            "ok": False,
+            "latency_ms": latency,
+            "reply": "",
+            "error": message,
+            "diagnosis": diagnosis,
+        }
 
     latency = round((time.perf_counter() - started) * 1000)
     get_store().append_audit(

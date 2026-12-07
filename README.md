@@ -316,7 +316,34 @@ curl -X POST http://127.0.0.1:18080/api/v1/system/llm-test \
 # {"configured":true,"model":"deepseek-chat","ok":true,"latency_ms":780,"reply":"模型可用",...}
 ```
 
-`ok:false` 时 `error` 字段会直接说是密钥错（401）、模型名错（404）、还是网络不通。
+`ok:false` 时 `error` 字段会直接说是密钥错（401）、模型名错（404）、还是网络不通；
+返回里还带 `diagnosis`（分段结论）与 `proxy_env`（环境里的代理变量）。
+
+> **同一份 .env，本地能连上模型、服务器连不上？**
+> 配置只决定「请求发给谁」，通不通取决于「从哪发」。服务器上先跑一次分段诊断，
+> 它会依次测：配置 → 代理 → DNS → TCP → HTTP，并直接给出判定：
+>
+> ```bash
+> docker compose exec ai-ops-agent python -m app.cli.netcheck
+> # 结论：目标端口连不上，请求发不出去（与密钥无关）
+> # 判定：tcp_unreachable
+> #   [通过] dns     api.deepseek.com → 116.169.184.167（67ms）
+> #   [失败] tcp     连接 api.deepseek.com:443 失败：ConnectTimeout（8000ms）
+> #   → TCP 不通：服务器大概率没有出网权限（安全组/防火墙/内网隔离）
+> ```
+>
+> 三种高频原因，对应三种判定：
+>
+> | 判定 | 含义 | 处理 |
+> |---|---|---|
+> | `tcp_unreachable` + 提示里出现代理 | 继承了不可达的代理（容器里 `127.0.0.1` 指容器自己） | 设 `LLM_TRUST_ENV=false`（默认值）直连，或把代理写成宿主机内网 IP |
+> | `tcp_unreachable` 且无代理 | 服务器没有出网权限 | 放行安全组/防火墙到模型域名 443，或配置可用的正向代理后 `LLM_TRUST_ENV=true` |
+> | `bad_key` / `bad_base_url` | 网络是通的，配置写错 | 401 查密钥，404 查 `LLM_BASE_URL` 是否带 `/v1` |
+>
+> 顺带说明一个默认值：模型请求**不继承** `HTTP(S)_PROXY`（`LLM_TRUST_ENV=false`），
+> 与项目内其他所有 HTTP 调用一致。很多机器为装依赖设过 `http_proxy=http://127.0.0.1:7890`，
+> 这个地址在容器里指向容器自身，继承后必然连不上，而本机却毫无问题 —— 这正是「本地能连、服务器不能」的典型来源。
+
 
 ### 1. Docker Compose（推荐）
 
