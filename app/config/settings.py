@@ -111,6 +111,13 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-chat"
     llm_api_key: str = ""
     llm_timeout: float = 20.0
+    # 建立 TCP 连接的单独超时：黑洞路由时 connect 会一直等到总超时，
+    # 20s 才报错既难等也难判断「是不通还是慢」。
+    llm_connect_timeout: float = Field(default=8.0, ge=1.0)
+    # 是否让模型请求读取 HTTP(S)_PROXY。默认 False，与项目内其余 httpx 调用保持一致：
+    # 容器里常见的 http_proxy=http://127.0.0.1:7890（宿主机 Clash）在容器内根本不可达，
+    # 一旦继承就会变成「本地能连、服务器连不上」。服务器确实需要走代理时置 true。
+    llm_trust_env: bool = False
 
     # ---- Embedding ----
     embedding_base_url: str = ""

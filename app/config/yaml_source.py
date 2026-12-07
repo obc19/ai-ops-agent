@@ -41,6 +41,8 @@ _SECTION_ALIASES: dict[tuple[str, str], str] = {
     ("llm", "model"): "llm_model",
     ("llm", "api_key"): "llm_api_key",
     ("llm", "timeout"): "llm_timeout",
+    ("llm", "connect_timeout"): "llm_connect_timeout",
+    ("llm", "trust_env"): "llm_trust_env",
     ("embedding", "base_url"): "embedding_base_url",
     ("embedding", "model"): "embedding_model",
     ("embedding", "api_key"): "embedding_api_key",

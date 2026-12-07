@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from typing import Any, Iterable
 
 import httpx
@@ -16,6 +17,47 @@ from app.config.settings import Settings, get_settings
 from app.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+PROXY_ENV_KEYS = ("https_proxy", "http_proxy", "all_proxy", "no_proxy")
+
+
+def proxy_env() -> dict[str, str]:
+    """返回实际生效的代理环境变量（小写键，值原样）。
+
+    httpx 的 trust_env 会同时认大小写两种写法；这里统一成小写便于展示与比较。
+    """
+    found: dict[str, str] = {}
+    for key in PROXY_ENV_KEYS:
+        value = os.environ.get(key) or os.environ.get(key.upper())
+        if value:
+            found[key] = value
+    return found
+
+
+def _network_hint(cfg: Settings) -> str:
+    """把「网络错误」补成能直接照做的提示。
+
+    同一份配置在不同机器上表现不同，九成是代理继承或出口不通；
+    错误信息里不带这两句，用户只能靠猜。
+    """
+    env = proxy_env()
+    if not cfg.llm_trust_env:
+        note = "（已忽略 HTTP(S)_PROXY，直连）"
+        if env:
+            proxied = "、".join(f"{k}={v}" for k, v in env.items())
+            note += f"；环境里存在 {proxied}，如需走代理请设 LLM_TRUST_ENV=true"
+        return note
+    proxy = env.get("https_proxy") or env.get("http_proxy") or env.get("all_proxy")
+    if proxy:
+        return f"（当前经代理 {proxy}，容器内代理地址常不可达）"
+    return "（未配置代理，直连）"
+
+
+def timeout_of(cfg: Settings) -> httpx.Timeout:
+    """总超时与连接超时分开：连接不通要快速失败，读响应慢才等总超时。"""
+    connect = min(cfg.llm_connect_timeout, cfg.llm_timeout)
+    return httpx.Timeout(cfg.llm_timeout, connect=connect)
+
 
 
 class LLMError(RuntimeError):
@@ -50,13 +92,15 @@ async def chat_text(
     headers = {"Authorization": f"Bearer {cfg.llm_api_key}", "Content-Type": "application/json"}
 
     try:
-        async with httpx.AsyncClient(timeout=cfg.llm_timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout_of(cfg), trust_env=cfg.llm_trust_env
+        ) as client:
             resp = await client.post(url, json=payload, headers=headers)
             if resp.status_code >= 400:
                 raise LLMError(f"HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json()
     except httpx.HTTPError as exc:
-        raise LLMError(f"网络错误：{exc}") from exc
+        raise LLMError(f"网络错误：{type(exc).__name__}: {exc}{_network_hint(cfg)}") from exc
 
     choices = data.get("choices") or []
     if not choices:
@@ -82,13 +126,15 @@ async def embed_texts(
     payload: dict[str, Any] = {"model": cfg.embedding_model, "input": texts}
 
     try:
-        async with httpx.AsyncClient(timeout=cfg.llm_timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout_of(cfg), trust_env=cfg.llm_trust_env
+        ) as client:
             resp = await client.post(url, json=payload, headers=headers)
             if resp.status_code >= 400:
                 raise LLMError(f"HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json()
     except httpx.HTTPError as exc:
-        raise LLMError(f"网络错误：{exc}") from exc
+        raise LLMError(f"网络错误：{type(exc).__name__}: {exc}{_network_hint(cfg)}") from exc
 
     items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
     vectors = [list(map(float, item["embedding"])) for item in items]

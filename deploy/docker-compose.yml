@@ -53,6 +53,10 @@ services:
       LLM_BASE_URL: "${LLM_BASE_URL:-https://api.deepseek.com/v1}"
       LLM_MODEL: "${LLM_MODEL:-deepseek-chat}"
       LLM_API_KEY: "${LLM_API_KEY:-}"
+      # 模型请求是否继承 HTTP(S)_PROXY：默认 false（直连）。
+      # 容器内的 127.0.0.1 是容器自己，宿主机代理必须写内网 IP 才能访问。
+      LLM_TRUST_ENV: "${LLM_TRUST_ENV:-false}"
+      LLM_CONNECT_TIMEOUT: "${LLM_CONNECT_TIMEOUT:-8}"
       EMBEDDING_BASE_URL: "${EMBEDDING_BASE_URL:-}"
       EMBEDDING_MODEL: "${EMBEDDING_MODEL:-}"
       EMBEDDING_API_KEY: "${EMBEDDING_API_KEY:-}"
