@@ -145,10 +145,14 @@ LLM_MODEL=deepseek-chat
 
 ```bash
 git clone https://github.com/obc19/ai-ops-agent.git
-cd ai-ops-agent/deploy
-docker compose --env-file ../.env up -d --build   # .env 在仓库根，compose 默认只读本目录
-docker compose logs -f ai-ops-agent     # 看启动日志
+cd ai-ops-agent && cp .env.example .env    # 密钥写这里（仓库根目录）
+cd deploy
+docker compose up -d --build               # compose 已用 env_file 指向 ../.env
+docker compose logs -f ai-ops-agent        # 看启动日志
 ```
+
+> 改完 `.env` 要 `docker compose up -d --force-recreate`：容器只在创建时读取环境变量，
+> `restart` 不会更新。用 `docker compose exec ai-ops-agent env | grep -i llm` 确认值真的进容器了。
 
 启动日志里应有一行：`模型已接入：deepseek-chat @ api.deepseek.com（密钥 sk-x…abcd）`。
 如果看到的是 `====` 框住的「未检测到 LLM_API_KEY」，说明环境变量没传进容器。
@@ -366,7 +370,7 @@ docker run -d --name ai-ops-agent -p 18080:18080 \
 `deploy/docker-compose.yml` 里已写好挂载，直接：
 
 ```bash
-cd deploy && docker compose --env-file ../.env up -d --build
+cd deploy && docker compose up -d --build     # 用户配置由 env_file: ../.env 注入
 ```
 
 **Kubernetes**

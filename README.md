@@ -305,8 +305,12 @@ cp .env.example .env
 # 模型名与服务地址改 config/aiops.yaml 的 llm: 段即可，不用碰代码
 ```
 
-> 用 Docker Compose 时注意路径：compose 默认只读**自己所在目录**的 `.env`。
-> 所以要么 `cp .env.example deploy/.env`，要么启动时显式指定 `--env-file ../.env`（下面的命令用的是后者）。
+> **Docker 部署时 `.env` 放在仓库根目录即可，不用再加参数。**
+> `deploy/docker-compose.yml` 用 `env_file: ../.env` 按路径读取，与你在哪个目录执行无关
+>（此写法需要 Compose v2.24+，`docker compose version` 自查）。
+> 改完 `.env` 必须 `docker compose up -d --force-recreate` —— 容器只在创建时读环境变量，
+> 光 `restart` 不会更新。
+> 老版本 Compose 若报 `env_file 应为字符串`，改用 `docker compose --env-file ../.env up -d`。
 
 验证是否真的接上了（不用等诊断跑完）：
 
@@ -349,10 +353,24 @@ curl -X POST http://127.0.0.1:18080/api/v1/system/llm-test \
 
 ```bash
 git clone https://github.com/obc19/ai-ops-agent.git
-cd ai-ops-agent/deploy
-docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，必须显式指定
+cd ai-ops-agent
+cp .env.example .env            # 密钥、数据源、告警渠道都写这里（根目录，compose 会自动读）
+cd deploy
+docker compose up -d --build    # 不需要 --env-file，compose 里已指向 ../.env
 # 打开 http://127.0.0.1:18080
 ```
+
+> **密钥明明填了，`netcheck` 还是报「未配置」？**
+> 先分清是「变量没进容器」还是「密钥无效」，一条命令即可：
+>
+> ```bash
+> docker compose exec ai-ops-agent env | grep -i llm     # 有值 → 注入正常；空/没有 → 注入链路问题
+> docker compose config | grep -i -A2 llm                # 看 compose 实际解析出的值
+> ```
+>
+> 若无值：确认 `.env` 在**仓库根目录**（不是 `deploy/` 下）、已 `--force-recreate`、
+> 且 `grep -n "env_file" deploy/docker-compose.yml` 指向 `../.env`（旧版本没有这段）。
+> 新版 `python -m app.cli.netcheck` 会直接把「缺失」和「存在但为空」分开报，并给出对应处理。
 
 > **页面打开只有一行「后端已启动」的提示，没有控制台？**
 > 说明**运行中的镜像里没有前端产物**（前端是构建镜像第一阶段用 `vite build` 产出的，不是源码运行时才编的）。
@@ -381,7 +399,7 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 >
 > ```bash
 > chown -R 1000:1000 deploy/data
-> docker compose --env-file ../.env up -d
+> docker compose up -d --force-recreate
 > ```
 >
 > 数据在 `deploy/data/aiops.db`，是 SQLite 单文件，备份直接拷这个文件即可。

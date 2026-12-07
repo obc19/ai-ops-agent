@@ -1,8 +1,14 @@
 services:
   ai-ops-agent:
-    # 注意：compose 只自动读取本文件同目录下的 .env。
-    # 密钥放在仓库根目录的 .env 时，必须显式指定：
-    #   docker compose --env-file ../.env up -d --build
+    # 用户配置的唯一入口：仓库根目录的 .env（密钥、数据源、告警渠道、端口…都在里面）。
+    #
+    # 为什么不用 ${LLM_API_KEY:-} 这种插值：compose 的插值只会从「本文件所在目录」
+    # 的 .env 取变量，在 deploy/ 里执行时根目录 .env 根本读不到，插值结果退化成空串；
+    # 更糟的是 environment 里的空串会**反过来覆盖** env_file 注入的正确值。
+    # env_file 是按路径读取的，与工作目录无关，才是不漏配置的做法。
+    #
+    # required: false → 没有 .env 也能起来（走程序默认值 / mock 模式）。
+    # 需要 Compose v2.24+，自查：docker compose version
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -12,59 +18,26 @@ services:
     image: ai-ops-agent:local
     pull_policy: build
     container_name: ai-ops-agent
+    env_file:
+      - path: ../.env
+        required: false
     ports:
-      # 默认 18080，刻意避开 80 / 8080 这类业务常用端口（装到已有服务的机器上不用先抢端口）。
-      # 容器内外同端口，冲突时只改 .env 里的 PORT 即可，例如 PORT=18081。
-      # 若想「容器内固定 18080、只在宿主机换端口」，把下面这行改成 - "18081:18080"
-      # 并保持 PORT=18080 —— 两边端口不一致时，自监控拨测与 healthcheck 容易错位。
-      - "${PORT:-18080}:${PORT:-18080}"
+      # 容器内外都固定 18080（刻意避开 80 / 8080 这类业务常用端口）。
+      # 端口以本文件为准，不用 .env 里的 PORT —— 插值读不到根目录 .env，
+      # 用它会导致「容器监听 8081、宿主机映射 18080」错位。
+      # 宿主机 18080 被占用时：只改冒号左边，例如 "18081:18080"，容器内不动。
+      - "18080:18080"
     environment:
-      # 默认 mock 模式，开箱即用；接真实环境时改为 false 并配置下方数据源地址
-      MOCK_MODE: "${MOCK_MODE:-true}"
-      PORT: "${PORT:-18080}"
+      # 这里只放「容器特有、与 .env 无关」的项。
+      # 其它一律不写：environment 的优先级高于 env_file，写上就是拿空串把 .env 覆盖掉。
+      # 要改 mock / 密钥 / 数据源 / 告警渠道，改根目录 .env 后
+      #   docker compose up -d --force-recreate
       DATA_DIR: /data
-      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
-      DETECT_INTERVAL: "${DETECT_INTERVAL:-10}"
-      RETENTION_DAYS: "${RETENTION_DAYS:-30}"
-      AUTH_TOKEN: "${AUTH_TOKEN:-}"
-      OPERATOR_TOKEN: "${OPERATOR_TOKEN:-}"
-      VIEWER_TOKEN: "${VIEWER_TOKEN:-}"
-      CLUSTERS_CONFIG: "${CLUSTERS_CONFIG:-}"
-      DEFAULT_CLUSTER: "${DEFAULT_CLUSTER:-prod-cluster}"
-      DEFAULT_NAMESPACE: "${DEFAULT_NAMESPACE:-prod}"
-      ALERT_CHANNELS: "${ALERT_CHANNELS:-feishu,dingtalk,email,webhook}"
-      FEISHU_WEBHOOK: "${FEISHU_WEBHOOK:-}"
-      FEISHU_SECRET: "${FEISHU_SECRET:-}"
-      DINGTALK_WEBHOOK: "${DINGTALK_WEBHOOK:-}"
-      DINGTALK_SECRET: "${DINGTALK_SECRET:-}"
-      ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
-      SMTP_HOST: "${SMTP_HOST:-}"
-      SMTP_PORT: "${SMTP_PORT:-465}"
-      SMTP_USER: "${SMTP_USER:-}"
-      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
-      ALERT_EMAIL_FROM: "${ALERT_EMAIL_FROM:-}"
-      ALERT_EMAIL_TO: "${ALERT_EMAIL_TO:-}"
-      PROMETHEUS_URL: "${PROMETHEUS_URL:-}"
-      ELASTICSEARCH_URL: "${ELASTICSEARCH_URL:-}"
-      ELASTICSEARCH_INDEX: "${ELASTICSEARCH_INDEX:-app-logs-*}"
-      JAEGER_URL: "${JAEGER_URL:-}"
-      ENABLE_TRACE_AGENT: "${ENABLE_TRACE_AGENT:-false}"
-      ENABLE_K8S_ADAPTER: "${ENABLE_K8S_ADAPTER:-false}"
-      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.deepseek.com/v1}"
-      LLM_MODEL: "${LLM_MODEL:-deepseek-chat}"
-      LLM_API_KEY: "${LLM_API_KEY:-}"
-      # 模型请求是否继承 HTTP(S)_PROXY：默认 false（直连）。
-      # 容器内的 127.0.0.1 是容器自己，宿主机代理必须写内网 IP 才能访问。
-      LLM_TRUST_ENV: "${LLM_TRUST_ENV:-false}"
-      LLM_CONNECT_TIMEOUT: "${LLM_CONNECT_TIMEOUT:-8}"
-      EMBEDDING_BASE_URL: "${EMBEDDING_BASE_URL:-}"
-      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-}"
-      EMBEDDING_API_KEY: "${EMBEDDING_API_KEY:-}"
-      # 服务器本体状态：默认看容器自身；要看宿主机就挂 /proc 并改这两项（见下方 volumes）
-      SERVER_ENABLED: "${SERVER_ENABLED:-true}"
-      SERVER_PROC_ROOT: "${SERVER_PROC_ROOT:-/host/proc}"
-      SERVER_DISK_PATHS: "${SERVER_DISK_PATHS:-/host/root}"
-      PROBE_ENABLED: "${PROBE_ENABLED:-true}"
+      # 与上面的 ports 保持一致：容器内监听端口
+      PORT: "18080"
+      # 服务器本体状态：看宿主机而不是容器自己（见下方 volumes 的 /proc 与 /）
+      SERVER_PROC_ROOT: /host/proc
+      SERVER_DISK_PATHS: /host/root
     volumes:
       # 数据目录：bind mount 会用宿主机目录属主覆盖镜像内的权限，
       # 镜像 entrypoint 在 root 启动时会自动 chown 到 1000:1000，无需手工处理
