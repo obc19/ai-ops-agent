@@ -10,7 +10,10 @@ RUN npm install --registry=https://registry.npmmirror.com --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.11-slim AS runtime
+# 运行版本刻意与开发机保持一致（3.13）：版本不一致时，「本地跑得通、容器起不来」
+# 的语法/标准库差异会反复出现，而且报错发生在 import 阶段，看起来像镜像坏了。
+# 代码本身仍兼容 3.11（tests/test_py311_compat.py 会拦），所以自建环境跑 3.11 也没问题。
+FROM python:3.13-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

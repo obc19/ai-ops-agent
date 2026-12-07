@@ -9,12 +9,18 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 = pyproject 承诺的最低版本（自建环境常见），3.13 = 镜像实际运行版本。
+        # 两个都跑，才能真正拦住「本地能跑、容器起不来」的版本漂移。
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: 安装后端依赖
@@ -26,6 +32,7 @@ jobs:
         run: python -m pytest -q
 
       - name: 端到端验收自证
+        if: matrix.python-version == '3.13'
         run: python tools/demo.py
 
   frontend:

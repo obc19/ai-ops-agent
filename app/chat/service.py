@@ -77,12 +77,15 @@ class ChatService:
                 }
                 session.title = title or f"{alert.target} · {alert.severity.value}"
         self.db.save_chat_session(session)
+        # 注意：不能写成 f"...{f'...{d.get('x')}...'}"。
+        # 3.12 起才允许 f-string 表达式里复用外层引号，镜像跑的是 3.11，会直接 SyntaxError。
+        anchor = f"，上下文锚点：{session.context.get('target')}" if session.context else ""
         system = ChatMessage(
             session_id=session.id,
             role="system",
             kind="text",
             text=(
-                f"会话已建立{f'，上下文锚点：{session.context.get('target')}' if session.context else ''}。"
+                f"会话已建立{anchor}。"
                 "本会话内的写操作与自动处置共用同一套护栏与审计。"
             ),
         )

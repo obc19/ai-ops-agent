@@ -344,7 +344,7 @@ docker compose --env-file ../.env up -d --build   # .env 在仓库根目录，�
 > ```
 >
 > - ② 为 0：远端还没有新代码，先在开发机 `git push`，服务器再 pull；
-> - ④ 的日志里应该看到两个 `FROM`（`node:20-alpine` + `python:3.11-slim`）；
+> - ④ 的日志里应该看到两个 `FROM`（`node:20-alpine` + `python:3.13-slim`）；
 > - ⑤ 还是 `"built":false`：镜像没换掉，看 `docker compose config | grep image` 是不是指向了某个远端 tag。
 
 > **启动即退出、日志里有 `unable to open database file`？**
